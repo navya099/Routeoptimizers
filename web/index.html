@@ -29,6 +29,8 @@ let end = null;
 let startMarker = null;
 let endMarker = null;
 let polylines = [];
+const crossingLayer = L.layerGroup().addTo(map);   // 선택한 노선의 횡단 지점
+const CROSSING_COLORS = {'하천/호수':'deepskyblue', '하천':'deepskyblue', '도로':'gold', '철도':'dimgray'};
 let profileChart = null;
 let alignmentData = []; // 전역 저장
 
@@ -94,6 +96,31 @@ function showProfile(planElevs, groundElevs){
     });
 }
 
+// OSM 이름은 외부 데이터이므로 이스케이프
+function esc(text){
+    const div = document.createElement('div');
+    div.textContent = text;
+    return div.innerHTML;
+}
+
+function gisSummary(gis){
+    if(!gis) return '';
+    return `횡단: ${gis.crossings.length} <br>
+            저촉 건물: ${gis.building_count} (${gis.building_area.toFixed(0)} m²) <br>`;
+}
+
+function showCrossings(gis){
+    crossingLayer.clearLayers();
+    if(!gis) return;
+    gis.crossings.forEach(c => {
+        L.circleMarker([c.lat, c.lon], {
+            radius:6, color:'black', weight:1, fillColor:CROSSING_COLORS[c.kind] || 'gray', fillOpacity:1
+        }).bindPopup(`${c.kind} ${esc(c.name || c.cls)}<br>
+            STA ${c.station.toFixed(0)} m, 폭 ${c.length.toFixed(0)} m<br>
+            ${c.structure}, 계획고-지반고 ${c.height.toFixed(1)} m`).addTo(crossingLayer);
+    });
+}
+
 // 안전한 View Profile 버튼
 function showProfileByIndex(idx){
     const a = alignmentData[idx];
@@ -110,6 +137,7 @@ document.getElementById('computeBtn').addEventListener('click', async function()
     // 기존 Polyline 제거
     polylines.forEach(line => map.removeLayer(line));
     polylines = [];
+    crossingLayer.clearLayers();
     alignmentData = [];
     if(profileChart){ profileChart.destroy(); profileChart = null; }
 
@@ -147,8 +175,10 @@ document.getElementById('computeBtn').addEventListener('click', async function()
                 ID: ${a.ID} <br>
                 Length: ${a.노선연장 == null ? "-" : (a.노선연장 / 1000).toFixed(2)} km<br>
                 Cost: ${a.공사비} <br>
+                ${gisSummary(a.gis)}
                 <button onclick='showProfileByIndex(${idx})'>View Profile</button>
             `);
+        poly.on('click', () => showCrossings(a.gis));
         polylines.push(poly);
     });
 });

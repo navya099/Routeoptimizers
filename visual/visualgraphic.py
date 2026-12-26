@@ -6,6 +6,7 @@ GA 결과를 folium 지도로 시각화 (로컬 전용).
 - collections: list[dict] (station 별 구조 요약)
 - map_file: 생성될 HTML 파일 경로 (로컬 전용)
 """
+import html
 import json
 import logging
 from pathlib import Path
@@ -15,6 +16,7 @@ import folium
 logger = logging.getLogger(__name__)
 
 _COLORS = ["red", "blue", "green", "orange", "purple", "darkred", "cadetblue"]
+_CROSSING_COLORS = {"하천/호수": "deepskyblue", "하천": "deepskyblue", "도로": "gold", "철도": "dimgray"}
 _PROFILE_JS = Path(__file__).parent / "script" / "profile.js"
 
 
@@ -47,6 +49,7 @@ def visualize_routes_with_button(alignments, start, end, top_n=5, map_file="map.
         Cost: {_fmt(alignment.get('공사비'), '.1f')} <br>
         Bridge Count: {alignment.get('교량갯수', 0)}<br>
         Tunnel Count: {alignment.get('터널갯수', 0)}<br>
+        {_gis_summary(alignment.get('gis'))}
         <button onclick='showProfile({plan_json}, {ground_json})'>View Profile</button>
         """
 
@@ -122,6 +125,7 @@ def visualize_routes_with_button(alignments, start, end, top_n=5, map_file="map.
                     popup=point_popup,
                 ).add_to(route_group)
 
+        _add_crossings(route_group, alignment.get("gis"))
         route_group.add_to(m)
 
     folium.Marker(location=start, popup="Start",
@@ -133,6 +137,26 @@ def visualize_routes_with_button(alignments, start, end, top_n=5, map_file="map.
 
     m.save(map_file)
     logger.info("지도 시각화 파일(%s) 생성", map_file)
+
+
+def _gis_summary(gis) -> str:
+    if not gis:
+        return ""
+    return (f"횡단: {len(gis['crossings'])}<br>"
+            f"저촉 건물: {gis['building_count']} ({gis['building_area']:.0f} m²)<br>")
+
+
+def _add_crossings(group, gis) -> None:
+    """횡단 지점 표시."""
+    for c in (gis or {}).get("crossings", []):
+        label = html.escape(c["name"] or c["cls"])
+        folium.CircleMarker(
+            location=[c["lat"], c["lon"]], radius=6, color="black", weight=1,
+            fill=True, fill_color=_CROSSING_COLORS.get(c["kind"], "gray"), fill_opacity=1,
+            popup=folium.Popup(
+                f"{c['kind']} {label}<br>STA {c['station']:.0f} m, 폭 {c['length']:.0f} m<br>"
+                f"{c['structure']}, 계획고-지반고 {c['height']:.1f} m", max_width=250),
+        ).add_to(group)
 
 
 def _fmt_km(meters) -> str:

@@ -1,0 +1,162 @@
+# tests/test_gis.py
+"""합성 pbf 를 만들어 OSM 추출과 횡단/저촉 분석을 확인한다."""
+import json
+
+import numpy as np
+import osmium
+import pyproj
+import pytest
+from osmium.osm import mutable as m
+
+from core.route_builder import RouteBuilder
+from gis import osm
+from gis.crossings import _merge, analyze_route
+
+X0, Y0 = 200000, 550000      # 노선 시점. 동쪽으로 10km 직선
+TO_WGS = pyproj.Transformer.from_crs(5186, 4326, always_xy=True).transform
+
+
+class FlatDem:
+    """5000~7000m 구간만 100m 높은 산."""
+    def get_elevations(self, coords):
+        x = np.linspace(0, 10000, len(coords))
+        return [150.0 if 5000 <= v <= 7000 else 50.0 for v in x]
+
+
+@pytest.fixture(scope="module")
+def pbf(tmp_path_factory):
+    path = tmp_path_factory.mktemp("osm") / "t.osm.pbf"
+    w = osmium.SimpleWriter(str(path))
+    ids = iter(range(1, 10000))
+    ways, relations = [], []
+
+    def way(points, closed=False, **tags):
+        refs = []
+        for x, y in points:
+            nid = next(ids)
+            w.add_node(m.Node(id=nid, version=1, location=TO_WGS(X0 + x, Y0 + y)))
+            refs.append(nid)
+        if closed:
+            refs.append(refs[0])
+        wid = 10000 + next(ids)
+        ways.append(m.Way(id=wid, version=1, nodes=refs, tags=tags))
+        return wid
+
+    def rect(x0, y0, x1, y1, **tags):
+        return way([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], closed=True, **tags)
+
+    # 하천: 수면(이름 없음, 두 조각)과 중심선(이름 있음)
+    rect(1000, -500, 1200, 0, natural="water")
+    rect(1000, 0, 1200, 500, natural="water")
+    rect(1200, -500, 1300, 500, natural="water")
+    way([(1150, -500), (1150, 500)], waterway="river", name="한강")
+    # 수면이 없는 소하천
+    way([(2000, -500), (2000, 500)], waterway="stream", name="실개천")
+    # 상하행 분리 도로, 지하차도, 등급 외 도로
+    way([(3000, -500), (3000, 500)], highway="motorway", name="고속도로")
+    way([(3030, 500), (3030, -500)], highway="motorway", name="고속도로")
+    way([(3500, -500), (3500, 500)], highway="primary", tunnel="yes", name="지하차도")
+    way([(3600, -500), (3600, 500)], highway="footway")
+    # 산 구간 철도
+    way([(6000, -500), (6000, 500)], railway="rail", name="경부선")
+    # 건물: 지상 저촉(폭 15m 안 5m 만 걸침), 노선에서 먼 건물, 산 위 건물
+    rect(4000, 10, 4020, 30, building="yes")
+    rect(4100, 100, 4120, 120, building="yes")
+    rect(6100, -10, 6120, 10, building="house")
+    rect(8000, -200, 8600, 200, landuse="residential", name="아파트단지")
+    # 구멍 뚫린 멀티폴리곤 보호구역
+    outer, inner = rect(9000, -300, 9800, 300), rect(9300, -100, 9500, 100)
+    relations.append(m.Relation(
+        id=1, version=1, members=[("w", outer, "outer"), ("w", inner, "inner")],
+        tags={"type": "boundary", "boundary": "protected_area", "name": "습지"}))
+    # 범위 밖
+    way([(90000, 0), (90000, 100)], highway="primary", name="먼 도로")
+    for obj in ways + relations:
+        (w.add_way if isinstance(obj, m.Way) else w.add_relation)(obj)
+    w.close()
+    return path
+
+
+@pytest.fixture(scope="module")
+def layers(pbf, tmp_path_factory):
+    lon0, lat0 = TO_WGS(X0, Y0 - 1000)
+    lon1, lat1 = TO_WGS(X0 + 10000, Y0 + 1000)
+    return osm.load_layers(pbf, (lon0, lat0, lon1, lat1), tmp_path_factory.mktemp("cache"))
+
+
+@pytest.fixture(scope="module")
+def result(layers):
+    route = RouteBuilder(FlatDem(), 50).build([(X0, Y0), (X0 + 10000, Y0)], [])
+    return route, analyze_route(route, layers)
+
+
+def test_layers(layers):
+    assert {k: len(v) for k, v in layers.items()} == {
+        osm.WATER: 3, osm.RIVER: 2, osm.ROAD: 3, osm.RAIL: 1,
+        osm.BUILDING: 3, osm.BUILTUP: 1, osm.PROTECTED: 1}
+    assert len(layers["없는 레이어"]) == 0
+
+
+def test_crossings(result):
+    _, gis = result
+    got = [(c.kind, c.name, round(c.station), round(c.length)) for c in gis.crossings]
+    assert got == [
+        ("하천/호수", "한강", 1150, 300),    # 수면 조각은 합치고 이름은 중심선에서
+        ("하천", "실개천", 2000, 0),
+        ("도로", "고속도로", 3015, 30),       # 상하행은 하나로
+        ("철도", "경부선", 6000, 0),
+    ]
+
+
+def test_crossing_structure_and_position(result):
+    route, gis = result
+    rail = gis.crossings[-1]
+    assert rail.structure == "터널" and rail.height < -40
+    assert (rail.lon, rail.lat) == pytest.approx(TO_WGS(X0 + 6000, Y0), abs=1e-5)
+    assert gis.crossings[1].structure == "토공"
+
+
+def test_encroachments(result):
+    _, gis = result
+    got = [(e.kind, e.name, round(e.start), round(e.end)) for e in gis.encroachments]
+    assert got == [
+        ("시가지", "아파트단지", 8000, 8600),
+        ("보호구역", "습지", 9000, 9300),     # 가운데 구멍은 제외
+        ("보호구역", "습지", 9500, 9800),
+    ]
+
+
+def test_buildings_split_by_tunnel(result):
+    _, gis = result
+    assert gis.building_count == 1
+    assert gis.building_area == pytest.approx(20 * 5, rel=0.01)
+    assert gis.building_count_tunnel == 1
+
+
+def test_json_serializable(result):
+    json.dumps(result[1].to_dict(), allow_nan=False)
+
+
+def test_no_osm_objects():
+    route = RouteBuilder(FlatDem(), 50).build([(X0, Y0), (X0 + 10000, Y0)], [])
+    gis = analyze_route(route, osm.OsmLayers())
+    assert gis.crossings == [] and gis.encroachments == [] and gis.building_count == 0
+
+
+def test_cache_is_reused(pbf, tmp_path, monkeypatch):
+    lon, lat = TO_WGS(X0 + 1000, Y0)
+    first = osm.load_layers(pbf, (lon, lat, lon + 0.01, lat + 0.01), tmp_path)
+    osm._load_cached.cache_clear()
+    monkeypatch.setattr(osm, "_extract", lambda *a: pytest.fail("캐시를 쓰지 않음"))
+    again = osm.load_layers(pbf, (lon, lat, lon + 0.02, lat + 0.01), tmp_path)
+    assert {k: len(v) for k, v in first.items()} == {k: len(v) for k, v in again.items()}
+
+
+def test_missing_pbf(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        osm.load_layers(tmp_path / "x.pbf", (127, 37, 128, 38))
+
+
+def test_merge_keeps_different_names_apart():
+    spans = [(0, 0, "primary", "a"), (10, 10, "primary", "b"), (20, 20, "primary", "a")]
+    assert _merge(spans, 60, same_name=True) == [(0, 20, "primary", "a"), (10, 10, "primary", "b")]

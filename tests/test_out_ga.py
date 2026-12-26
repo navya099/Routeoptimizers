@@ -1,6 +1,7 @@
 # tests/test_out_ga.py
 import json
 
+import pandas as pd
 import pytest
 from shapely import LineString
 
@@ -57,6 +58,21 @@ def test_infeasible_candidates_are_excluded():
     bad = _candidate(((0, 0), (5000, 0), (5050, 50)), (5000.0,))
     assert format_top10([bad], 10) == []
     assert [t["ID"] for t in format_top10([bad, _candidate(), _candidate()], 1)] == [0]
+
+
+def test_excel_report_with_gis(tmp_path):
+    [plain, analyzed] = format_top10([_candidate(), _candidate()], 10)
+    analyzed["gis"] = {
+        "crossings": [{"kind": "도로", "cls": "primary", "name": "국도", "station": 123.44,
+                       "length": 0.0, "structure": "토공", "height": 1.0, "lat": 37.0, "lon": 127.0}],
+        "encroachments": [], "building_count": 3, "building_area": 10.0,
+        "building_count_tunnel": 0}
+    path = tmp_path / "r.xlsx"
+    export_excel_report([plain, analyzed], str(path))
+    sheets = pd.read_excel(path, sheet_name=None)
+    assert list(sheets) == ["노선", "횡단", "통과구간"]
+    assert sheets["횡단"].loc[0, ["ID", "이름", "측점"]].tolist() == [1, "국도", 123.4]
+    assert sheets["노선"]["저촉건물"].tolist()[1] == 3
 
 
 def test_excel_report(tmp_path):

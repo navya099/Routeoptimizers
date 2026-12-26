@@ -17,7 +17,37 @@ def export_excel_report(top10, save_file):
     # top10은 그대로 두고, 엑셀용 데이터만 새로 만듦
     excel_data = [{k: entry[k] for k in excel_keys} for entry in top10]
 
-    # 엑셀 저장
-    df = pd.DataFrame(excel_data)
-    df.to_excel(save_file, index=False)
+    # OSM 분석을 했으면 요약 열과 상세 시트를 추가
+    analyzed = [e for e in top10 if e.get("gis")]
+    for row, entry in zip(excel_data, top10):
+        gis = entry.get("gis")
+        if gis:
+            row["횡단갯수"] = len(gis["crossings"])
+            row["저촉건물"] = gis["building_count"]
+            row["저촉건물면적"] = round(gis["building_area"], 1)
+            row["터널위건물"] = gis["building_count_tunnel"]
+
+    with pd.ExcelWriter(save_file) as writer:
+        pd.DataFrame(excel_data).to_excel(writer, sheet_name="노선", index=False)
+        if analyzed:
+            _crossing_sheet(analyzed).to_excel(writer, sheet_name="횡단", index=False)
+            _encroachment_sheet(analyzed).to_excel(writer, sheet_name="통과구간", index=False)
     print("Excel 저장 완료 GA!")
+
+
+def _crossing_sheet(entries) -> pd.DataFrame:
+    columns = {
+        "kind": "종류", "cls": "등급", "name": "이름", "station": "측점",
+        "length": "횡단폭", "structure": "노선형식", "height": "계획고-지반고",
+        "lat": "위도", "lon": "경도",
+    }
+    rows = [{"ID": e["ID"], **c} for e in entries for c in e["gis"]["crossings"]]
+    return pd.DataFrame(rows, columns=["ID", *columns]).rename(columns=columns).round(
+        {"측점": 1, "횡단폭": 1, "계획고-지반고": 1, "위도": 6, "경도": 6})
+
+
+def _encroachment_sheet(entries) -> pd.DataFrame:
+    columns = {"kind": "종류", "cls": "등급", "name": "이름",
+               "start": "시작측점", "end": "끝측점", "length": "연장"}
+    rows = [{"ID": e["ID"], **c} for e in entries for c in e["gis"]["encroachments"]]
+    return pd.DataFrame(rows, columns=["ID", *columns]).rename(columns=columns).round(1)

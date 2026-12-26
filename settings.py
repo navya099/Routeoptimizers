@@ -20,6 +20,12 @@ def dem_dir() -> Path:
     return _path("ROUTEOPT_DEM_DIR", r"D:\도면\DEM\stm30m", "dem")
 
 
+def osm_pbf() -> Path | None:
+    """OSM pbf 파일. 지정하지 않으면 횡단/저촉 분석을 생략한다."""
+    value = os.environ.get("ROUTEOPT_OSM_PBF")
+    return Path(value) if value else None
+
+
 def bve_info_dir() -> Path:
     """curve_info.txt 등 중간 INFO 파일 출력 폴더."""
     return _path("ROUTEOPT_BVE_INFO_DIR", "C:/Temp", "bve_info")

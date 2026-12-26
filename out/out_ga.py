@@ -24,10 +24,14 @@ def _summarize_structures(route: Route) -> list[dict]:
     return out
 
 
+def feasible_top(population: list[Candidate], top_n: int) -> list[Candidate]:
+    """곡선을 배치하지 못한 후보를 뺀 상위 top_n 개."""
+    return [c for c in population if c.route is not None][:top_n]
+
+
 def format_top10(population: list[Candidate], top_n: int) -> list[dict]:
-    """상위 top_n 개 후보를 변환. 곡선을 배치하지 못한 후보는 제외한다."""
-    feasible = [c for c in population if c.route is not None]
-    return [_format(i, c) for i, c in enumerate(feasible[:top_n])]
+    """상위 top_n 개 후보를 변환."""
+    return [_format(i, c) for i, c in enumerate(feasible_top(population, top_n))]
 
 
 def _format(index: int, cand: Candidate) -> dict:
@@ -52,4 +56,5 @@ def _format(index: int, cand: Candidate) -> dict:
         "grounds": [[float(s), float(e)] for s, e in zip(route.stations, route.ground_elevs)],
         "station_list": [float(s) for s in route.stations],
         "collections": _summarize_structures(route),
+        "gis": None,   # OSM 분석 결과 (gis.crossings.RouteGis.to_dict)
     }

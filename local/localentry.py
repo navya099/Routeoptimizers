@@ -12,11 +12,17 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
+import numpy as np
+
+import settings
 from core.bve.bve_process import BVEProcess
+from core.route import Route
 from core.run import run_process
 from ga.candidate import Candidate
+from gis.crossings import analyze_route
+from gis.osm import load_layers
 from out.excel_report import export_excel_report
-from out.out_ga import format_top10
+from out.out_ga import feasible_top, format_top10
 from visual.visualgraphic import visualize_routes_with_button
 
 logger = logging.getLogger(__name__)
@@ -33,10 +39,27 @@ class ProcessResult:
 # 순수 계산 (웹/로컬 공유)
 # ------------------------------------------------------------------
 def compute(start, end, n_candidates, n_generations, top_n, chain) -> ProcessResult:
-    """GA 실행 + 결과 포맷팅. 파일 I/O 없음."""
+    """GA 실행 + 결과 포맷팅 + OSM 분석. 결과 파일은 만들지 않는다."""
     results = run_process(start, end, n_candidates, n_generations, chain)
     top = format_top10(results, top_n)
+    attach_gis(top, [c.route for c in feasible_top(results, top_n)])
     return ProcessResult(top=top, raw=results)
+
+
+def attach_gis(top: list[dict], routes: list[Route]) -> None:
+    """OSM pbf 가 지정돼 있으면 노선별 횡단/저촉 분석을 top 에 채운다."""
+    pbf = settings.osm_pbf()
+    if pbf is None or not routes:
+        return
+    lonlat = np.concatenate([r.wgs_coords for r in routes])
+    try:
+        layers = load_layers(pbf, (*lonlat.min(axis=0), *lonlat.max(axis=0)))
+    except (OSError, RuntimeError):
+        # 분석을 못 해도 노선 결과는 내보낸다
+        logger.exception("OSM 분석 생략")
+        return
+    for entry, route in zip(top, routes, strict=True):
+        entry["gis"] = analyze_route(route, layers).to_dict()
 
 
 # ------------------------------------------------------------------

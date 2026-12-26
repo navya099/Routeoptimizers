@@ -26,11 +26,20 @@ python -m pytest       # 테스트 (DEM 파일 불필요)
 | 이름 | 용도 | Windows 기본값 |
 |---|---|---|
 | `ROUTEOPT_DEM_DIR` | SRTM 타일 폴더 | `D:\도면\DEM\stm30m` |
+| `ROUTEOPT_OSM_PBF` | OSM pbf 파일 (없으면 횡단/저촉 분석 생략) | 없음 |
 | `ROUTEOPT_BVE_INFO_DIR` | `curve_info.txt` 등 중간 파일 | `C:/Temp` |
 | `ROUTEOPT_BVE_ROUTE_DIR` | BVE 루트 구문 파일 | `D:/BVE/루트/Railway/Route/연습용루트` |
 | `WEB_HOST`, `WEB_PORT`, `WEB_DEBUG`, `CORS_ORIGINS` | 웹 서버 | `127.0.0.1`, `5000`, `0`, localhost |
 
 Windows 가 아니면 폴더 기본값은 임시 폴더 아래 `routeoptimizer/` 다.
+
+## OSM 분석
+
+[Geofabrik](https://download.geofabrik.de/asia/south-korea.html) 의 pbf 경로를 `ROUTEOPT_OSM_PBF` 에 지정하면
+상위 노선의 하천/도로/철도 횡단, 시가지/보호구역 통과 구간, 건물 저촉을 엑셀과 지도에 표시한다.
+pbf 추출은 처음 한 번만 하고 임시 폴더에 캐시한다. 아직 적합도에는 반영하지 않는다.
+
+지도 데이터 © OpenStreetMap contributors (ODbL).
 
 ## 구조
 
@@ -39,6 +48,7 @@ Windows 가 아니면 폴더 기본값은 임시 폴더 아래 `routeoptimizer/`
 
 - `ga/` 유전 알고리즘
 - `core/` 노선 생성(`route_builder.py`)과 평가, `core/bve/` BVE 변환
+- `gis/` OSM pbf 추출과 횡단/저촉 분석
 - `out/`, `visual/` 엑셀, 지도, GUI 출력
 - `web/` Flask API 와 화면
 - `xref/` 공용 모듈 (DEM, 좌표 변환)

@@ -1,14 +1,14 @@
 # tests/test_localentry.py
-import os
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from shapely import LineString
 
 from ga.candidate import Candidate
-from local.localentry import compute, ProcessResult
+from local.localentry import attach_gis, compute, ProcessResult
 
 
 class TestCompute(unittest.TestCase):
@@ -16,7 +16,8 @@ class TestCompute(unittest.TestCase):
     @patch("local.localentry.format_top10")
     def test_compute_returns_process_result(self, mock_format, mock_run):
         """compute 가 ProcessResult 반환, 파일 I/O 없음."""
-        mock_run.return_value = [{"fake": "candidate"}]
+        raw = [Candidate(LineString(), [])]
+        mock_run.return_value = raw
         mock_format.return_value = [{"ID": 0, "fitness": 75.0}]
 
         result = compute(
@@ -26,9 +27,24 @@ class TestCompute(unittest.TestCase):
 
         self.assertIsInstance(result, ProcessResult)
         self.assertEqual(result.top, [{"ID": 0, "fitness": 75.0}])
-        self.assertEqual(result.raw, [{"fake": "candidate"}])
+        self.assertEqual(result.raw, raw)
         mock_run.assert_called_once()
         mock_format.assert_called_once()
+
+
+class TestAttachGis(unittest.TestCase):
+    def test_skipped_without_pbf(self):
+        top = [{"gis": None}]
+        with patch("local.localentry.settings.osm_pbf", return_value=None):
+            attach_gis(top, ["route"])
+        self.assertIsNone(top[0]["gis"])
+
+    def test_missing_file_keeps_result(self):
+        top = [{"gis": None}]
+        route = SimpleNamespace(wgs_coords=[(127.0, 37.0), (127.1, 37.1)])
+        with patch("local.localentry.settings.osm_pbf", return_value=Path("none.pbf")):
+            attach_gis(top, [route])
+        self.assertIsNone(top[0]["gis"])
 
 
 class TestOutputs(unittest.TestCase):

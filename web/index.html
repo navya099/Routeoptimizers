@@ -127,6 +127,7 @@ document.getElementById('computeBtn').addEventListener('click', async function()
         const data = await response.json();
         if(!response.ok) throw new Error(data.message || data.error);
         routes = data.result;
+        if(!routes.length) throw new Error('조건에 맞는 노선을 찾지 못했습니다');
     } catch(err) {
         alert('계산 실패: ' + err.message);
         return;

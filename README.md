@@ -34,8 +34,11 @@ Windows 가 아니면 폴더 기본값은 임시 폴더 아래 `routeoptimizer/`
 
 ## 구조
 
+노선의 평면, 종단, 구조물은 [MyAlignment](https://github.com/navya099/MyAlignment) 의 `Alignment` 로 표현한다.
+`requirements.txt` 에 커밋이 고정돼 있으므로 라이브러리를 갱신하려면 해시를 바꾼다. 설치에는 Git 이 필요하다.
+
 - `ga/` 유전 알고리즘
-- `core/` 평면/종단 생성, 평가, `core/bve/` BVE 변환
+- `core/` 노선 생성(`route_builder.py`)과 평가, `core/bve/` BVE 변환
 - `out/`, `visual/` 엑셀, 지도, GUI 출력
 - `web/` Flask API 와 화면
-- `xref/` 공용 모듈 (DEM, 구조물, 수학)
+- `xref/` 공용 모듈 (DEM, 좌표 변환)

@@ -1,21 +1,7 @@
 import random
-import math
 
 
 # ===== 유틸 =====
-def haversine(a, b):
-    R = 6371000
-
-    lat1, lon1 = math.radians(a[0]), math.radians(a[1])
-    lat2, lon2 = math.radians(b[0]), math.radians(b[1])
-    dlat = lat2 - lat1
-    dlon = lon2 - lon1
-    c = 2 * math.asin(math.sqrt(math.sin(dlat / 2)**2 + math.cos(lat1)*math.cos(lat2)*math.sin(dlon / 2)**2))
-    return R * c
-
-def route_length(coords):
-    return sum(haversine(coords[i], coords[i+1]) for i in range(len(coords)-1))
-
 def is_approximately_equal(a, b, tolerance=1e-5):
     return abs(a - b) < tolerance
 

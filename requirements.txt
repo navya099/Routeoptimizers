@@ -1,3 +1,5 @@
+# 평면/종단/구조물. cadgeom 은 navya099/test 의 고정 커밋에서 함께 설치된다
+MyAlignment @ git+https://github.com/navya099/MyAlignment.git@9e7ad912454f24d5942b826d184d28fa97a74324
 numpy
 shapely>=2.0
 pyproj

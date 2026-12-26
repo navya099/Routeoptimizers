@@ -5,6 +5,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from shapely import LineString
+
+from ga.candidate import Candidate
 from local.localentry import compute, ProcessResult
 
 
@@ -66,8 +69,10 @@ class TestOutputs(unittest.TestCase):
         """결과 있으면 BVE 호출."""
         from local.localentry import run_bve
 
-        run_bve([{"plan": "x"}])
-        mock_bve.assert_called_once()
+        infeasible = Candidate(LineString(), [])
+        best = Candidate(LineString(), [], route="route")
+        run_bve([infeasible, best])
+        mock_bve.assert_called_once_with("route")
 
 
 if __name__ == "__main__":

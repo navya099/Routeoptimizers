@@ -1,15 +1,15 @@
 # ga/ga.py
 import logging
 import random
-from copy import deepcopy
 
 import numpy as np
 from shapely import LineString
 
 from core.evaluate import Evaluator, HARD_PENALTY
-from core.generate_routes import GenerateRoutes
 from core.linestringprocessor import LineStringProcessor
 from core.plan_creator import PlanCreator
+from core.route_builder import RouteBuilder
+from ga.candidate import Candidate
 
 logger = logging.getLogger(__name__)
 
@@ -22,98 +22,58 @@ class GeneticAlgorithm:
         self.end = end
         self.n_candidates = n_candidates
         self.n_generations = n_generations
-        self.chain = chain
         self.elite_ratio = elite_ratio
         self.mutation_rate = mutation_rate
         self.mutation_distance = mutation_distance   # IP 최대 이동량 (m)
         self.tournament_size = tournament_size
 
-        self.gr = GenerateRoutes(dem)
+        self.builder = RouteBuilder(dem, chain)
         self.evl = Evaluator()
-        self.ac = PlanCreator(self.start, self.end, self.chain)
-        self.population = []
+        self.ac = PlanCreator()
+        self.population: list[Candidate] = []
 
     def initialize_population(self):
         self.population = []
         for _ in range(self.n_candidates):
-            plan, ia = self.ac.generate_ip_linestring(self.start, self.end)
-            self.population.append({
-                "plan": plan, "ia": ia,
-                "fitness": None, "cost": None, "score": None,
-            })
+            self.population.append(
+                Candidate(*self.ac.generate_ip_linestring(self.start, self.end))
+            )
 
-    def evaluate_candidate(self, candidate):
-        radius_list = self.ac.calculate_radius_list(candidate["ia"])
-        plan_full = self.ac.reconstruct_full_plan(
-            candidate["plan"], candidate["ia"], radius_list, self.chain
-        )
-        profile = self.gr.generate_profile_candidate(
-            plan_full["wgs_coords"], self.chain, plan_full["station_list"]
-        )
-        result = self.evl.evaluate(plan_full, profile, self.chain)
-
-        candidate.update({
-            "cost": result["total_cost"],
-            "score": result["total_score"],
-            "fitness": result["total_fitness"],
-            "plan_full": plan_full,
-            "profile": profile,
-            "result": result,
-            "radius_list": plan_full["radius_list"],
-            "converged": plan_full.get("converged", True),
-            "constraints_ok": result.get("constraints_ok", True),
-        })
-        return plan_full, profile, result
+    def evaluate_candidate(self, candidate: Candidate) -> None:
+        radii = self.ac.calculate_radius_list(candidate.angles)
+        candidate.route = self.builder.build(list(candidate.ip.coords), radii)
+        candidate.evaluation = self.evl.evaluate(candidate.route)
 
     def selection(self):
-        evaluated = [c for c in self.population if c.get("fitness") is not None]
+        evaluated = [c for c in self.population if c.fitness is not None]
         if not evaluated:
             raise RuntimeError("selection 전에 평가된 개체가 없습니다")
 
-        sorted_pop = sorted(evaluated, key=lambda x: x["fitness"], reverse=True)
-        valid = [c for c in sorted_pop if c["fitness"] > HARD_PENALTY / 2]
+        sorted_pop = sorted(evaluated, key=lambda c: c.fitness, reverse=True)
+        valid = [c for c in sorted_pop if c.fitness > HARD_PENALTY / 2]
         if not valid:
             valid = sorted_pop[:max(2, len(sorted_pop) // 10)]
             logger.warning("유효 후보 없음 — 상위 %d개로 진행", len(valid))
 
         n_elite = max(2, int(self.elite_ratio * len(valid)))
-        elites = [self._clone_elite(c) for c in valid[:n_elite]]
+        elites = valid[:n_elite]
         parents = [self._tournament(valid) for _ in range(max(2, len(self.population)))]
         return elites, parents
 
-    def _tournament(self, candidates: list[dict]) -> dict:
+    def _tournament(self, candidates: list[Candidate]) -> Candidate:
         """무작위 k 개 중 최고 적합도 개체."""
         k = min(self.tournament_size, len(candidates))
-        return max(random.sample(candidates, k), key=lambda c: c["fitness"])
-
-    def _clone_elite(self, candidate: dict) -> dict:
-        return {
-            "plan": deepcopy(candidate["plan"]),
-            "ia": list(candidate["ia"]),
-            "radius_list": list(candidate.get("radius_list", [])),
-            "fitness": candidate["fitness"],
-            "cost": candidate.get("cost"),
-            "score": candidate.get("score"),
-            "constraints_ok": candidate.get("constraints_ok", True),
-            "converged": candidate.get("converged", True),
-            "plan_full": candidate.get("plan_full"),
-            "profile": candidate.get("profile"),
-            "result": candidate.get("result"),
-        }
+        return max(random.sample(candidates, k), key=lambda c: c.fitness)
 
     def crossover_and_mutate(self, parents):
         children = []
         for i in range(0, len(parents) - 1, 2):
             p1, p2 = parents[i], parents[i + 1]
-            child_ip = self.crossover_ip_list(p1["plan"], p2["plan"])
+            child_ip = self.crossover_ip_list(p1.ip, p2.ip)
             child_ip = self.mutate_ip_list(child_ip)
             lsp = LineStringProcessor(child_ip)
             lsp.process_linestring()
-            children.append({
-                "plan": deepcopy(lsp.linestring),
-                "ia": lsp.angles,
-                "fitness": None, "cost": None, "score": None,
-            })
+            children.append(Candidate(lsp.linestring, lsp.angles))
         return children
 
     def crossover_ip_list(self, ip1, ip2):
@@ -161,7 +121,7 @@ class GeneticAlgorithm:
         for gen in range(self.n_generations):
             logger.info("Generation %d/%d", gen + 1, self.n_generations)
             for cand in self.population:
-                if cand.get("fitness") is None:
+                if cand.fitness is None:
                     self.evaluate_candidate(cand)
             elites, parents = self.selection()
             children = self.crossover_and_mutate(parents)
@@ -174,11 +134,11 @@ class GeneticAlgorithm:
             self.population = next_pop[:self.n_candidates]
 
         for cand in self.population:
-            if cand.get("fitness") is None:
+            if cand.fitness is None:
                 self.evaluate_candidate(cand)
 
         self.population.sort(
-            key=lambda x: x["fitness"] if x.get("fitness") is not None else HARD_PENALTY,
+            key=lambda c: c.fitness if c.fitness is not None else HARD_PENALTY,
             reverse=True,
         )
         return self.population

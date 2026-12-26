@@ -14,6 +14,7 @@ from pathlib import Path
 
 from core.bve.bve_process import BVEProcess
 from core.run import run_process
+from ga.candidate import Candidate
 from out.excel_report import export_excel_report
 from out.out_ga import format_top10
 from visual.visualgraphic import visualize_routes_with_button
@@ -25,7 +26,7 @@ logger = logging.getLogger(__name__)
 class ProcessResult:
     """GA 결과 컨테이너."""
     top: list[dict]
-    raw: list
+    raw: list[Candidate]
 
 
 # ------------------------------------------------------------------
@@ -57,12 +58,13 @@ def export_visualization(top: list[dict], start, end, top_n: int, path: Path) ->
     logger.info("시각화 HTML: %s", path)
 
 
-def run_bve(raw_results: list) -> None:
-    """BVE 변환 (결과 없으면 생략)."""
-    if not raw_results:
+def run_bve(raw_results: list[Candidate]) -> None:
+    """최상위 노선을 BVE 로 변환 (노선이 없으면 생략)."""
+    route = next((c.route for c in raw_results if c.route is not None), None)
+    if route is None:
         logger.warning("BVE 생략: 결과 없음")
         return
-    BVEProcess(raw_results[0]).run()
+    BVEProcess(route).run()
 
 
 # ------------------------------------------------------------------

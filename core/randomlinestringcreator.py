@@ -2,8 +2,6 @@ from shapely.geometry import Point, LineString
 import random
 import math
 
-from xref.utils.math_utils import calculate_bearing
-
 
 class RandomLineStringCreator:
     """
@@ -57,7 +55,7 @@ class RandomLineStringCreator:
         """
         #끝점 각도 계산
 
-        angle_to_end = calculate_bearing(point, end)
+        angle_to_end = math.atan2(end.y - point.y, end.x - point.x)
         while True:
 
 

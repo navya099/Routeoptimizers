@@ -1,6 +1,6 @@
 # core/linestringprocessor.py
 """
-LineString 처리: 각도 계산, 급각 정점 조정, 호 결합, 재샘플링.
+LineString 처리: 각도 계산, 급각 정점 조정.
 
 설계 원칙:
 - angles 길이는 항상 len(coords) - 2 (NaN 허용)
@@ -10,17 +10,13 @@ LineString 처리: 각도 계산, 급각 정점 조정, 호 결합, 재샘플링
 import logging
 
 import numpy as np
-import shapely
-from shapely.geometry import LineString, Point
-
-from xref.utils.math_utils import draw_arc
+from shapely.geometry import LineString
 
 logger = logging.getLogger(__name__)
 
 
 class LineStringProcessor:
     def __init__(self, linestring: LineString):
-        self.stations: list[float] = []
         self.linestring = linestring
         self.angles: list[float] = []
 
@@ -83,56 +79,3 @@ class LineStringProcessor:
                 new_points.append(coords[i])
         new_points.append(coords[-1])
         self.linestring = LineString(new_points)
-
-    # ------------------------------------------------------------------
-    def create_joined_line_and_arc_linestirng(
-        self,
-        start_points: list[Point],
-        end_points: list[Point],
-        center_points: list[Point],
-        direction_list: list[int],
-    ):
-        """선과 호를 이어서 새 LineString 생성. stations 무효화."""
-        if len(start_points) == 0:
-            return
-
-        acr1, acr2 = [], []
-        for i in range(len(start_points)):
-            x_arc, y_arc = draw_arc(
-                direction_list[i], start_points[i], end_points[i], center_points[i]
-            )
-            acr1.append(x_arc)
-            acr2.append(y_arc)
-
-        acr1 = [item for sublist in acr1 for item in sublist]
-        acr2 = [item for sublist in acr2 for item in sublist]
-        curve_coords = list(zip(acr1, acr2))
-        combined_coords = (
-            [self.linestring.coords[0]] + curve_coords + [self.linestring.coords[-1]]
-        )
-        self.linestring = LineString(combined_coords)
-        self.stations = []   # 재샘플링 전까지 무효
-
-    # ------------------------------------------------------------------
-    def resample_linestring(self, interval: float = 40):
-        """
-        일정 간격으로 재샘플링. stations 갱신.
-
-        stations 는 원 선형을 따라 잰 거리이므로 항상 interval 의 배수
-        (마지막 점 제외)이고 단조 증가한다.
-        """
-        if self.linestring is None or len(self.linestring.coords) < 2:
-            return
-
-        total_length = self.linestring.length
-        if total_length <= 0:
-            return
-
-        num_points = int(total_length // interval)
-        distances = [i * interval for i in range(num_points + 1)]
-        if total_length - distances[-1] > 1e-6:
-            distances.append(total_length)
-
-        points = shapely.line_interpolate_point(self.linestring, distances)
-        self.linestring = LineString(points)
-        self.stations = distances

@@ -1,53 +1,38 @@
-from xref.Structure.bridge import Bridge
-from xref.Structure.structurecollection import StructureCollection
-from xref.Structure.tunnel import Tunnel
+# core/structure_generator.py
+"""계획고와 지반고 차이로 교량/터널 구간을 판정한다."""
+from itertools import groupby
+
+from myalignment.structure.bridge import Bridge
+from myalignment.structure.structurecollection import StructureCollection
+from myalignment.structure.tunnel import Tunnel
 
 
-class StructureGenerator:
-    def __init__(self) -> None:
-        self.structures: StructureCollection = StructureCollection()
+def detect_structures(stations, height_diffs, *, bridge_threshold: float = 12,
+                      tunnel_threshold: float = -12, min_length: int = 6,
+                      tunnel_min: float = -40) -> StructureCollection:
+    """
+    Args:
+        height_diffs: 측점별 (계획고 - 지반고)
+        min_length: 구조물로 인정할 최소 연속 측점 수
+        tunnel_min: 터널은 구간 안에 이보다 깊은 지점이 있어야 한다
+    """
+    def kind(dz):
+        if dz >= bridge_threshold:
+            return Bridge
+        if dz <= tunnel_threshold:
+            return Tunnel
+        return None
 
-    def _group_elevations(self, sta_list, elevlist, threshold, min_length, tunnel=False, extra_cond=None):
-        groups = []
-        current_group = []
-        consecutive = 0
-
-        for i, elev in enumerate(elevlist):
-            if (not tunnel and elev >= threshold) or (tunnel and elev <= threshold):
-                current_group.append(sta_list[i])
-                consecutive += 1
-                # 그룹 종료 조건
-                if i == len(elevlist) - 1 or \
-                   (not tunnel and elevlist[i+1] < threshold) or \
-                   (tunnel and elevlist[i+1] > threshold):
-                    if consecutive >= min_length:
-                        if not tunnel or (extra_cond and extra_cond(elevlist, current_group, i)):
-                            groups.append((current_group[0], current_group[-1]))
-                    current_group = []
-                    consecutive = 0
-        return groups
-
-    def define_structure(self, sta_list, elevlist,
-                         bridge_threshold=12, tunnel_threshold=-12,
-                         min_length=6, tunnel_min=-40):
-        # 교량 판정
-        bridge_groups = self._group_elevations(sta_list, elevlist,
-                                               threshold=bridge_threshold,
-                                               min_length=min_length,
-                                               tunnel=False)
-
-        # 터널 판정 (추가 조건: 최소 -40 이하)
-        tunnel_groups = self._group_elevations(sta_list, elevlist,
-                                               threshold=tunnel_threshold,
-                                               min_length=min_length,
-                                               tunnel=True,
-                                               extra_cond=lambda elevlist, group, i:
-                                                   min(elevlist[i-len(group)+1:i+1]) <= tunnel_min)
-
-        # 객체 생성
-        for i, (start, end) in enumerate(tunnel_groups, 1):
-            self.structures.append(Tunnel(f'Tunnel_{i}', start, end))
-        for i, (start, end) in enumerate(bridge_groups, 1):
-            self.structures.append(Bridge(f'Bridge_{i}', start, end))
-
-        # 카운트는 StructureCollection에서 관리하도록 위임
+    structures = []
+    counts = {Bridge: 0, Tunnel: 0}
+    for cls, group in groupby(zip(stations, height_diffs), key=lambda p: kind(p[1])):
+        group = list(group)
+        if cls is None or len(group) < min_length:
+            continue
+        if cls is Tunnel and min(dz for _, dz in group) > tunnel_min:
+            continue
+        counts[cls] += 1
+        structures.append(
+            cls.create(f"{cls.__name__}_{counts[cls]}", float(group[0][0]), float(group[-1][0]))
+        )
+    return StructureCollection(tuple(structures))

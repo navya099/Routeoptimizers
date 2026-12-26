@@ -1,96 +1,65 @@
 # tests/test_out_ga.py
 import json
-import unittest
 
+import pytest
+from shapely import LineString
+
+from core.evaluate import Evaluation, HARD_PENALTY
+from core.route_builder import RouteBuilder
+from ga.candidate import Candidate
+from out.excel_report import export_excel_report
 from out.out_ga import format_top10
 
 
-class FakeStructureCollection:
-    def get_structure_type_at(self, sta):
-        return "교량" if sta > 500 else None
-
-    def find_containing(self, sta):
-        if sta > 500:
-            return type("S", (), {"name": "교량1", "length": 100.0})()
-        return None
+class ValleyDem:
+    """중간에 깊은 골짜기가 있어 교량이 생기는 지형."""
+    def get_elevations(self, coords):
+        n = len(coords)
+        return [100.0 if abs(i - n / 2) > 8 else 40.0 for i in range(n)]
 
 
-class FakeLineString:
-    length = 1000.0
+def _candidate(ips=((200000, 550000), (205000, 550000), (210000, 552000)), radii=(4000.0,)):
+    route = RouteBuilder(ValleyDem(), 50).build(ips, radii)
+    evaluation = Evaluation(75.5, 80.0, 1234.567) if route else Evaluation(
+        HARD_PENALTY, HARD_PENALTY, None, False)
+    return Candidate(LineString(ips), [], route, evaluation)
 
 
-class TestFormatTop10(unittest.TestCase):
-    def _make_candidate(self, i, with_collection=True):
-        return {
-            "plan_full": {
-                "linestring": FakeLineString(),
-                "wgs_coords": [(127.0 + i * 0.001, 37.5 + i * 0.001)],
-                "station_list": [0, 600, 1000],
-            },
-            "profile": {
-                "slopes": [0.01, -0.02],
-                "fg_profile": [10.0, 12.0],
-                "eg_profile": [8.0, 9.0],
-            },
-            "result": {
-                "bridges": [1, 2],
-                "tunnels": [],
-                "structure_collection": (
-                    FakeStructureCollection() if with_collection else None
-                ),
-            },
-            "radius_list": [3000.0, 4000.0],
-            "cost": 1234.567,
-            "fitness": 75.5,
-            "score": 80.0,
-        }
-
-    def test_json_serializable(self):
-        """결과가 json.dumps 가능 (jsonify 안전)."""
-        pop = [self._make_candidate(i) for i in range(3)]
-        top = format_top10(pop, 10)
-        s = json.dumps(top)   # 크래시 없으면 OK
-        self.assertGreater(len(s), 0)
-
-    def test_expected_keys(self):
-        pop = [self._make_candidate(0)]
-        top = format_top10(pop, 10)
-        for key in ("ID", "노선연장", "공사비", "교량갯수", "터널갯수",
-                    "곡선갯수", "최소곡선반경", "coords", "collections"):
-            self.assertIn(key, top[0])
-
-    def test_collections_are_dicts(self):
-        """collections 가 list[dict] 로 변환."""
-        pop = [self._make_candidate(0)]
-        top = format_top10(pop, 10)
-        self.assertIsInstance(top[0]["collections"], list)
-        self.assertIsInstance(top[0]["collections"][0], dict)
-        for entry in top[0]["collections"]:
-            self.assertIn("station", entry)
-            self.assertIn("type", entry)
-
-    def test_empty_population(self):
-        self.assertEqual(format_top10([], 10), [])
-
-    def test_missing_keys_no_crash(self):
-        """필드 누락 시 크래시 없음."""
-        pop = [{}]
-        top = format_top10(pop, 10)
-        self.assertEqual(len(top), 1)
-
-    def test_steepest_grade_includes_downhill(self):
-        top = format_top10([self._make_candidate(0)], 10)   # slopes 0.01, -0.02
-        self.assertAlmostEqual(top[0]["최급기울기"], -20.0)
-
-    def test_empty_radius_and_slopes(self):
-        """빈 radius_list/slopes → 가드."""
-        c = self._make_candidate(0)
-        c["radius_list"] = []
-        c["profile"]["slopes"] = []
-        top = format_top10([c], 10)
-        self.assertIsNone(top[0]["최소곡선반경"])
-        self.assertEqual(top[0]["최급기울기"], 0.0)
+def test_values_and_json():
+    cand = _candidate()
+    [top] = format_top10([cand], 10)
+    json.dumps(top, allow_nan=False)
+    alignment = cand.route.alignment
+    assert top["노선연장"] == alignment.length
+    assert top["공사비"] == 1234.6
+    assert top["곡선갯수"] == 1 and top["최소곡선반경"] == 4000.0
+    assert top["교량갯수"] == alignment.bridge_count >= 1
+    assert len(top["coords"]) == len(top["station_list"]) == len(top["collections"])
+    lat, lon = top["coords"][0]
+    assert 30 < lat < 45 and 120 < lon < 135
+    assert {c["type"] for c in top["collections"]} == {"교량", "토공"}
 
 
-if __name__ == "__main__":
-    unittest.main()
+def test_steepest_grade_keeps_sign():
+    cand = _candidate()
+    [top] = format_top10([cand], 10)
+    grades = [g * 1000 for _, g in cand.route.grades]
+    assert abs(top["최급기울기"]) == pytest.approx(max(map(abs, grades)))
+    assert top["최급기울기"] in grades
+
+
+def test_straight_route():
+    [top] = format_top10([_candidate(((200000, 550000), (205000, 550000)), ())], 10)
+    assert top["곡선갯수"] == 0 and top["최소곡선반경"] is None
+
+
+def test_infeasible_candidates_are_excluded():
+    bad = _candidate(((0, 0), (5000, 0), (5050, 50)), (5000.0,))
+    assert format_top10([bad], 10) == []
+    assert [t["ID"] for t in format_top10([bad, _candidate(), _candidate()], 1)] == [0]
+
+
+def test_excel_report(tmp_path):
+    path = tmp_path / "r.xlsx"
+    export_excel_report(format_top10([_candidate()], 10), str(path))
+    assert path.exists()

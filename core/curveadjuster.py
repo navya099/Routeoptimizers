@@ -1,191 +1,60 @@
 # core/curveadjuster.py
+"""이웃 곡선이 겹치지 않도록 반경을 조정한다. 형상 생성은 MyAlignment 담당."""
 import logging
 import math
-
-from shapely.geometry import Point
-
-from geometry.curvesegment import CurveSegment
-from xref.utils.curvedirection import CurveDirection
-from xref.utils.math_utils import (
-    calculate_bearing,
-    calculate_distance,
-    calculate_destination_coordinates,
-    find_curve_direction,
-)
 
 logger = logging.getLogger(__name__)
 
 
-class CurveAdjuster:
-    def __init__(self, linestring, angles, radius_list):
-        self.linestring = linestring
-        self.angles = list(angles)
-        self.radius_list = list(radius_list)
-        self.segments: list[CurveSegment] = []
-        self.ep_sta: float = 0.0
-        self.converged: bool = False
+def adjust_radii(coords, radii, *, min_arc_to_arc_distance: float = 100.0,
+                 min_radius: float = 600, decrement: float = 500,
+                 max_iterations: int = 200) -> list[float] | None:
+    """
+    곡선 사이와 시점 앞 직선이 min_arc_to_arc_distance 이상이고
+    마지막 곡선이 종점을 넘지 않을 때까지 반경을 줄인다.
 
-    def main_loop(self, min_arc_to_arc_distance: float = 100.0,
-                  max_iterations: int = 200,
-                  min_radius: float = 600) -> bool:
-        self.converged = False
+    Args:
+        coords: BP, IP..., EP. 모든 IP 는 교각이 0 이 아니어야 한다.
+        radii: IP 별 초기 반경
+    Returns:
+        조정된 반경. 최소반경으로도 해소되지 않으면 None.
+    """
+    if len(radii) != len(coords) - 2:
+        raise ValueError(f"길이 불일치: radii={len(radii)}, IP={len(coords) - 2}")
+    radii = list(radii)
+    n = len(radii)
+    if n == 0:
+        return radii
 
-        expected = len(self.linestring.coords) - 2
-        if len(self.angles) != expected or len(self.radius_list) != expected:
-            raise ValueError(
-                f"길이 불일치: angles={len(self.angles)}, "
-                f"radius_list={len(self.radius_list)}, coords-2={expected}"
-            )
+    legs = [math.dist(a, b) for a, b in zip(coords, coords[1:])]
+    azimuths = [math.atan2(b[1] - a[1], b[0] - a[0]) for a, b in zip(coords, coords[1:])]
+    # 단위 반경당 접선장 tan(IA/2)
+    tangents = [
+        math.tan(abs(math.remainder(b - a, math.tau)) / 2)
+        for a, b in zip(azimuths, azimuths[1:])
+    ]
 
-        for j in range(max_iterations):
-            self.segments = self._calculate_segments()
-            ep_sta = self.cal_ep_sta()
-            before = list(self.radius_list)
-            overlaps = self._check_overlaps(min_arc_to_arc_distance, ep_sta, min_radius)
-            if not any(overlaps):
-                self.converged = True
-                logger.debug("곡선 조정 수렴: %d회", j + 1)
-                return True
-            if self.radius_list == before:
-                # 겹치는 곡선이 이미 최소반경 → 더 반복해도 해소 불가
-                break
+    def reduce(i):
+        radii[i] = max(radii[i] - decrement, min_radius)
 
-        logger.debug("곡선 조정 수렴 실패 (%d회)", j + 1)
-        return False
-
-    def _calculate_segments(self):
-        segments = []
-        self.ep_sta = 0.0
-        if not self.linestring or len(self.linestring.coords) < 3:
-            return []
-
-        coords = list(self.linestring.coords)
-        n = len(self.angles)
-
-        # 직전 IP 를 지난 지점의 측점과 그 접선장. 곡선이 없는 IP 는 접선장 0.
-        prev_sta, prev_tl = 0.0, 0.0
-
+    for _ in range(max_iterations):
+        before = list(radii)
+        tl = [r * t for r, t in zip(radii, tangents)]
+        ok = True
         for i in range(n):
-            ip_sta = prev_sta + calculate_distance(coords[i], coords[i + 1]) - prev_tl
-            prev_sta, prev_tl = ip_sta, 0.0
-
-            angle = self.angles[i]
-            radius = self.radius_list[i]
-
-            # NaN/유효하지 않은 각도/반경 스킵
-            if angle is None or math.isnan(angle) or angle <= 0:
-                logger.debug("곡선 %d 스킵: angle=%s", i, angle)
+            if i < n - 1 and legs[i + 1] - tl[i] - tl[i + 1] < min_arc_to_arc_distance:
+                reduce(i if radii[i] >= radii[i + 1] else i + 1)
+            elif i == 0 and legs[0] - tl[0] < min_arc_to_arc_distance:
+                reduce(0)
+            elif i == n - 1 and legs[-1] - tl[-1] < 0:
+                reduce(n - 1)
+            else:
                 continue
-            if radius is None or math.isnan(radius) or radius <= 0:
-                logger.debug("곡선 %d 스킵: radius=%s", i, radius)
-                continue
+            ok = False
+        if ok:
+            return radii
+        if radii == before:   # 이미 최소반경 → 더 반복해도 해소 불가
+            break
 
-            ia = math.radians(angle)
-            cl = radius * ia
-            tl = radius * math.tan(ia / 2)
-
-            bp_coord = Point(coords[i])
-            ip_coord = Point(coords[i + 1])
-            ep_coord = Point(coords[i + 2])
-
-            bp_ip_bearing = calculate_bearing(bp_coord, ip_coord)
-            ip_ep_bearing = calculate_bearing(ip_coord, ep_coord)
-
-            try:
-                bc_coord = Point(calculate_destination_coordinates(
-                    ip_coord, bearing=bp_ip_bearing, distance=-tl
-                ))
-                ec_coord = Point(calculate_destination_coordinates(
-                    ip_coord, bearing=ip_ep_bearing, distance=tl
-                ))
-            except Exception as e:
-                logger.warning("곡선 %d BC/EC 계산 실패: %s", i, e)
-                continue
-
-            if bc_coord.is_empty or ec_coord.is_empty:
-                logger.warning("곡선 %d BC/EC 빈 좌표", i)
-                continue
-
-            direction = find_curve_direction(bp_coord, ip_coord, ep_coord)
-
-            try:
-                center_coord = Point(self.calculate_curve_center(
-                    bc_coord, ec_coord, radius, direction
-                ))
-            except ValueError as e:
-                logger.warning("곡선 %d 중심 계산 실패: %s", i, e)
-                continue
-
-            segments.append(CurveSegment(
-                bc_coord=bc_coord,
-                ec_coord=ec_coord,
-                center_coord=center_coord,
-                direction=direction,
-                bc_sta=ip_sta - tl,
-                ec_sta=ip_sta - tl + cl,
-                cl=cl, tl=tl, radius=radius, ip_index=i,
-            ))
-            prev_sta, prev_tl = segments[-1].ec_sta, tl
-
-        # 마지막 곡선이 EP 를 넘어가면 ep_sta < ec_sta 가 된다
-        self.ep_sta = prev_sta + calculate_distance(coords[-2], coords[-1]) - prev_tl
-        return segments
-
-    def cal_ep_sta(self) -> float:
-        """마지막 _calculate_segments 기준 종점 측점."""
-        return self.ep_sta
-
-    def _check_overlaps(self, min_distance: float, ep_sta: float,
-                        min_radius: float) -> list[bool]:
-        overlaps: list[bool] = []
-        if not self.segments or len(self.linestring.coords) < 2:
-            return [False]
-
-        n = len(self.segments)
-        for i, seg in enumerate(self.segments):
-            if i < n - 1:
-                bc_to_next_bc = self.segments[i + 1].bc_sta - seg.ec_sta
-                if bc_to_next_bc < min_distance:
-                    max_idx = self._find_max_radius_index(i)   # 겹친 두 곡선 중 큰 쪽
-                    self._adjust_radius_at(max_idx, min_radius=min_radius)
-                    overlaps.append(True)
-                    continue
-
-            if i == 0 and seg.bc_sta < min_distance:
-                self._adjust_radius_at(seg.ip_index, min_radius=min_radius)
-                overlaps.append(True)
-                continue
-
-            if i == n - 1 and seg.ec_sta > ep_sta:
-                self._adjust_radius_at(seg.ip_index, min_radius=min_radius)
-                overlaps.append(True)
-                continue
-
-            overlaps.append(False)
-
-        return overlaps
-
-    def _adjust_radius_at(self, index: int, decrement: float = 500,
-                          min_radius: float = 600) -> float:
-        self.radius_list[index] = max(self.radius_list[index] - decrement, min_radius)
-        return self.radius_list[index]
-
-    def _find_max_radius_index(self, i: int) -> int:
-        """i 번째와 i+1 번째 곡선 중 반경이 큰 쪽의 radius_list 인덱스."""
-        idx_list = [self.segments[i].ip_index, self.segments[i + 1].ip_index]
-        return max(idx_list, key=lambda idx: self.radius_list[idx])
-
-    def calculate_curve_center(self, bc: Point, ec: Point, radius: float,
-                               direction: CurveDirection) -> Point:
-        dx = ec.x - bc.x
-        dy = ec.y - bc.y
-        d = math.hypot(dx, dy)
-        if d == 0 or d > 2 * radius:
-            raise ValueError(f"Invalid BC/EC: d={d}, 2r={2 * radius}")
-        mx = (bc.x + ec.x) / 2
-        my = (bc.y + ec.y) / 2
-        h = math.sqrt(radius ** 2 - (d / 2) ** 2)
-        ux = -dy / d
-        uy = dx / d
-        sign = -1 if direction == CurveDirection.RIGHT else 1
-        return Point(mx + sign * ux * h, my + sign * uy * h)
+    logger.debug("곡선 배치 불가")
+    return None

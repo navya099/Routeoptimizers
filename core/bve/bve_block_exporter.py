@@ -1,13 +1,13 @@
 from core.bve.curveblock import Curveblock
 from core.bve.pitchblock import PitchBlock
-from geometry.curvesegment import CurveSegment
+from core.route import Curve
 
 class BVEBlcokExporter:
     @staticmethod
-    def export_curve_info(curve_segments: list[CurveSegment],start_sta, end_sta, interval=25):
+    def export_curve_info(curves: list[Curve], start_sta, end_sta, interval=25):
         """
         25m 간격으로 곡선반경 생성
-        :param curve_segments: 곡선 세그먼트 리스트
+        :param curves: 원곡선 리스트
         :param interval: 출력 간격 (기본 25m)
 
         Args:
@@ -22,7 +22,7 @@ class BVEBlcokExporter:
         for sta in range(start_sta,end_sta + 1, interval):
             radius = 0
             cant = 0
-            for seg in curve_segments:
+            for seg in curves:
                 start = seg.bc_sta
                 end = seg.ec_sta
                 r = seg.signed_radius

@@ -1,8 +1,8 @@
 from openpyxl.workbook import Workbook
 
-from xref.Structure.bridge import Bridge
-from xref.Structure.structurecollection import StructureCollection
-from xref.Structure.tunnel import Tunnel
+from myalignment.structure.bridge import Bridge
+from myalignment.structure.structurecollection import StructureCollection
+from myalignment.structure.tunnel import Tunnel
 
 
 class StructureSaver:
@@ -22,9 +22,9 @@ class StructureSaver:
 
         for structure in structures:
             name = structure.name
-            start = structure.startsta
-            end = structure.endsta
-            length = end - start
+            start = structure.start_station
+            end = structure.end_station
+            length = structure.length
             row = [name, start, end, length]
 
             if isinstance(structure, Bridge):

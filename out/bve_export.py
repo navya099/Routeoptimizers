@@ -2,20 +2,16 @@ import os
 
 class BVEExporter:
     @staticmethod
-    def export_plan(filepath, data):
+    def export_plan(filepath, route):
         with open(filepath, 'w', encoding='utf-8') as f:
-            for seg in data['segments']:
-                f.write(f'{seg.bc_sta:.2f},.curve {seg.signed_radius};0;\n')
-                f.write(f'{seg.ec_sta:.2f},.curve 0;0;\n')
+            for curve in route.curves:
+                f.write(f'{curve.bc_sta:.2f},.curve {curve.signed_radius};0;\n')
+                f.write(f'{curve.ec_sta:.2f},.curve 0;0;\n')
 
     @staticmethod
-    def export_profile(filepath, data):
-        fg = data['fg_profile'] #리스트
-        stations = [s for s, _ in fg]
-
-        pitch = data['slopes']
+    def export_profile(filepath, route):
         with open(filepath, 'w', encoding='utf-8') as f:
-            for s,p in zip(stations, pitch):
+            for s, p in route.grades:
                 f.write(f'{s},.pitch {p * 1000:.2f};\n')
 
     @staticmethod

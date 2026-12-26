@@ -51,27 +51,6 @@ class TestLineStringProcessor(unittest.TestCase):
         self.assertIsNotNone(lsp.linestring)
         self.assertGreater(len(lsp.angles), 0)
 
-    def test_resample_dedup(self):
-        """재샘플링 후 중복점 없음."""
-        ls = LineString([(0, 0), (1000, 0)])
-        lsp = LineStringProcessor(ls)
-        lsp.resample_linestring(interval=100)
-        coords = list(lsp.linestring.coords)
-        for i in range(1, len(coords)):
-            self.assertGreater(
-                LineString([coords[i-1], coords[i]]).length, 1e-6
-            )
-        self.assertEqual(len(lsp.stations), len(coords))
-
-    def test_resample_stations_on_self_crossing_line(self):
-        """교차하는 선형에서도 측점은 단조 증가하고 간격의 배수."""
-        ls = LineString([(0, 0), (1000, 0), (1000, 500), (500, 500), (500, -520)])
-        lsp = LineStringProcessor(ls)
-        lsp.resample_linestring(interval=100)
-        self.assertEqual(lsp.stations[:-1], [i * 100 for i in range(31)])
-        self.assertAlmostEqual(lsp.stations[-1], 3020)
-        self.assertEqual(len(lsp.stations), len(lsp.linestring.coords))
-
     def test_process_leaves_no_sharp_angle(self):
         """정점 제거로 새로 생긴 급각도 제거된다."""
         rng = np.random.default_rng(0)

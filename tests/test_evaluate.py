@@ -57,6 +57,12 @@ class TestEvaluator(unittest.TestCase):
         )
         self.assertEqual(r["total_fitness"], HARD_PENALTY)
 
+    def test_straight_route_is_valid(self):
+        """곡선이 없는 직선 노선은 위반이 아니다."""
+        r = Evaluator().evaluate(self._plan([]), self._profile([0.01]), 40)
+        self.assertTrue(r["constraints_ok"])
+        self.assertGreater(r["total_fitness"], 0)
+
     def test_fitness_responds_to_score(self):
         ev = Evaluator(min_radius=600, max_grade=0.035)
         good = ev.evaluate(self._plan([5000]), self._profile([0.005]), 40)

@@ -63,6 +63,24 @@ class TestLineStringProcessor(unittest.TestCase):
             )
         self.assertEqual(len(lsp.stations), len(coords))
 
+    def test_resample_stations_on_self_crossing_line(self):
+        """교차하는 선형에서도 측점은 단조 증가하고 간격의 배수."""
+        ls = LineString([(0, 0), (1000, 0), (1000, 500), (500, 500), (500, -520)])
+        lsp = LineStringProcessor(ls)
+        lsp.resample_linestring(interval=100)
+        self.assertEqual(lsp.stations[:-1], [i * 100 for i in range(31)])
+        self.assertAlmostEqual(lsp.stations[-1], 3020)
+        self.assertEqual(len(lsp.stations), len(lsp.linestring.coords))
+
+    def test_process_leaves_no_sharp_angle(self):
+        """정점 제거로 새로 생긴 급각도 제거된다."""
+        rng = np.random.default_rng(0)
+        for _ in range(200):
+            lsp = LineStringProcessor(LineString(rng.uniform(0, 1000, (8, 2))))
+            lsp.process_linestring(tolerance=60)
+            self.assertTrue(all(a <= 60 for a in lsp.angles))
+            self.assertEqual(len(lsp.angles), len(lsp.linestring.coords) - 2)
+
     def test_empty_linestring(self):
         """빈 LineString 처리."""
         lsp = LineStringProcessor(LineString())   # ← 수정: 빈 LineString

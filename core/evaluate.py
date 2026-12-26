@@ -86,9 +86,9 @@ class Evaluator:
     def _check_plan_violation(self, plan: dict) -> bool:
         if not plan.get("converged", True):
             return True
-        radius_list = plan.get("radius_list", [])
+        radius_list = plan.get("radius_list") or []
         if not radius_list:
-            return True
+            return False   # 곡선 없는 직선 노선
         return min(radius_list) < self.min_radius
 
     def _check_profile_violation(self, profile: dict) -> bool:
@@ -102,9 +102,9 @@ class Evaluator:
         return 0.4 * self._evaluate_plan(plan) + 0.6 * self._evaluate_profile(profile)
 
     def _evaluate_plan(self, plan) -> float:
-        radius_list = plan.get("radius_list", [])
+        radius_list = plan.get("radius_list") or []
         if not radius_list:
-            return 0.0
+            return 100.0   # 직선은 평면 선형으로는 최상
         min_r = min(radius_list)
         if min_r < self.min_radius:
             return 0.0

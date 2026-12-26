@@ -73,6 +73,28 @@ class TestGeneticAlgorithm(unittest.TestCase):
         self.assertGreaterEqual(len(elites), 2)
         self.assertGreaterEqual(len(parents), 2)
 
+    def test_selection_prefers_fitter_parents(self):
+        import random
+        random.seed(0)
+        ga = GeneticAlgorithm(self.START, self.END, n_candidates=20, dem=FakeDem())
+        ga.population = [
+            {"plan": LineString([(0, 0), (1, 1)]), "ia": [], "fitness": float(i)}
+            for i in range(20)
+        ]
+        means = [np.mean([p["fitness"] for p in ga.selection()[1]]) for _ in range(50)]
+        self.assertGreater(np.mean(means), 12)   # 균등 추첨이면 9.5
+
+    def test_crossover_never_goes_backwards(self):
+        """IP 개수가 다른 부모를 교차해도 되돌아가지 않는다."""
+        ga = GeneticAlgorithm(self.START, self.END, dem=FakeDem())
+        a = LineString([(0, 0), (1000, 50), (2000, -50), (3000, 20), (10000, 0)])
+        b = LineString([(0, 0), (6000, 90), (8000, -90), (10000, 0)])
+        for p1, p2 in ((a, b), (b, a)):
+            for _ in range(50):
+                xs = [x for x, _ in ga.crossover_ip_list(p1, p2).coords]
+                self.assertEqual(xs, sorted(xs))
+                self.assertEqual((xs[0], xs[-1]), (0, 10000))
+
     def test_no_all_hard_penalty_after_init(self):
         """초기화 후 모든 후보가 하드 페널티인 경우 없음 (경고 로그 확인)."""
         ga = GeneticAlgorithm(self.START, self.END,

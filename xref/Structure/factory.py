@@ -1,6 +1,6 @@
-from Structure.bridge import Bridge
-from Structure.structure import Structure
-from Structure.tunnel import Tunnel
+from xref.Structure.bridge import Bridge
+from xref.Structure.structure import Structure
+from xref.Structure.tunnel import Tunnel
 
 
 class StructureFactory:

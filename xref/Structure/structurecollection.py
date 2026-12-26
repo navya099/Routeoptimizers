@@ -1,7 +1,11 @@
+import logging
+
 from xref.Structure.bridge import Bridge
 from xref.Structure.structure import Structure
 from xref.Structure.tunnel import Tunnel
-from xref.logger import logger
+
+logger = logging.getLogger(__name__)
+
 
 class StructureCollection(list):
     """구조물들을 컬렉션하는 클래스(리스트 상속)"""
@@ -15,6 +19,7 @@ class StructureCollection(list):
             return [s for s in self if isinstance(s, Tunnel)]
         elif structuretype == '교량':
             return [s for s in self if isinstance(s, Bridge)]
+        return []
 
     def find_containing(self, targetsta: float) -> Structure | None:
         """targetsta가 포함된 첫 번째 구조물을 반환"""

@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 
 class GeneticAlgorithm:
     def __init__(self, start, end, n_candidates=30, n_generations=20, chain=40,
-                 elite_ratio=0.2, mutation_rate=0.1):
+                 elite_ratio=0.2, mutation_rate=0.1, dem=None):
         self.start = start
         self.end = end
         self.n_candidates = n_candidates
@@ -25,7 +25,7 @@ class GeneticAlgorithm:
         self.elite_ratio = elite_ratio
         self.mutation_rate = mutation_rate
 
-        self.gr = GenerateRoutes()
+        self.gr = GenerateRoutes(dem)
         self.evl = Evaluator()
         self.ac = PlanCreator(self.start, self.end, self.chain)
         self.population = []

@@ -6,6 +6,7 @@ from shapely import LineString
 
 from ga.ga import GeneticAlgorithm
 from core.evaluate import HARD_PENALTY
+from tests.fakes import FakeDem
 
 import logging
 logging.basicConfig(level=logging.WARNING)
@@ -19,11 +20,11 @@ class TestGeneticAlgorithm(unittest.TestCase):
     def test_seed_reproducibility(self):
         """같은 seed → 같은 population."""
         ga1 = GeneticAlgorithm(self.START, self.END,
-                               n_candidates=5, n_generations=2, chain=40)
+                               n_candidates=5, n_generations=2, chain=40, dem=FakeDem())
         pop1 = ga1.evolve(seed=42)
 
         ga2 = GeneticAlgorithm(self.START, self.END,
-                               n_candidates=5, n_generations=2, chain=40)
+                               n_candidates=5, n_generations=2, chain=40, dem=FakeDem())
         pop2 = ga2.evolve(seed=42)
 
         self.assertEqual(len(pop1), len(pop2))
@@ -36,7 +37,7 @@ class TestGeneticAlgorithm(unittest.TestCase):
         logging.basicConfig(level=logging.WARNING)
 
         ga = GeneticAlgorithm(self.START, self.END,
-                              n_candidates=3, n_generations=1, chain=40)
+                              n_candidates=3, n_generations=1, chain=40, dem=FakeDem())
 
         # 초기화 + 평가
         ga.initialize_population()
@@ -64,7 +65,7 @@ class TestGeneticAlgorithm(unittest.TestCase):
     def test_selection_handles_hard_penalty(self):
         """전부 하드 페널티여도 selection 이 실패하지 않음."""
         ga = GeneticAlgorithm(self.START, self.END,
-                              n_candidates=4, n_generations=1, chain=40)
+                              n_candidates=4, n_generations=1, chain=40, dem=FakeDem())
         ga.initialize_population()
         for c in ga.population:
             c["fitness"] = HARD_PENALTY
@@ -75,7 +76,7 @@ class TestGeneticAlgorithm(unittest.TestCase):
     def test_no_all_hard_penalty_after_init(self):
         """초기화 후 모든 후보가 하드 페널티인 경우 없음 (경고 로그 확인)."""
         ga = GeneticAlgorithm(self.START, self.END,
-                              n_candidates=3, n_generations=0, chain=40)
+                              n_candidates=3, n_generations=0, chain=40, dem=FakeDem())
         ga.initialize_population()
         for c in ga.population:
             ga.evaluate_candidate(c)

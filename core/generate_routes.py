@@ -10,12 +10,15 @@ logger = logging.getLogger(__name__)
 class GenerateRoutes:
     """GA 후보의 종단 생성 담당."""
 
+    def __init__(self, dem=None):
+        # get_elevations(coords) 를 가진 객체면 무엇이든 주입 가능
+        self.dem = dem if dem is not None else SrtmDEM30()
+
     def generate_profile_candidate(self, coords, chain, station_list):
         if not station_list:
             raise ValueError("station_list is empty")
 
-        dem = SrtmDEM30(coords)
-        ground_elevs = dem.get_elevations()
+        ground_elevs = self.dem.get_elevations(coords)
 
         gl = [(sta, ele) for sta, ele in zip(station_list, ground_elevs)]
         min_distance = 1000

@@ -1,0 +1,41 @@
+# Routeoptimizers
+
+시점과 종점 사이의 철도 노선 후보를 유전 알고리즘으로 탐색하고, 엑셀/지도/BVE 파일로 출력한다.
+
+`navya099/test` 저장소의 `optimserouteexplorer/` 를 커밋 이력과 함께 분리한 저장소다.
+`legacy/` 는 정식 폴더가 생기기 전의 단일 파일 버전이다.
+
+## 설치
+
+```
+pip install -r requirements-dev.txt
+```
+
+## 실행
+
+```
+python main_local.py   # 지도 GUI (엑셀, 지도 HTML, BVE 출력)
+python main_web.py     # http://127.0.0.1:5000
+python -m pytest       # 테스트 (DEM 파일 불필요)
+```
+
+실행에는 SRTM 1arc 타일(`n37_e126_1arc_v3.tif` 형식)이 필요하다.
+
+## 환경변수
+
+| 이름 | 용도 | Windows 기본값 |
+|---|---|---|
+| `ROUTEOPT_DEM_DIR` | SRTM 타일 폴더 | `D:\도면\DEM\stm30m` |
+| `ROUTEOPT_BVE_INFO_DIR` | `curve_info.txt` 등 중간 파일 | `C:/Temp` |
+| `ROUTEOPT_BVE_ROUTE_DIR` | BVE 루트 구문 파일 | `D:/BVE/루트/Railway/Route/연습용루트` |
+| `WEB_HOST`, `WEB_PORT`, `WEB_DEBUG`, `CORS_ORIGINS` | 웹 서버 | `127.0.0.1`, `5000`, `0`, localhost |
+
+Windows 가 아니면 폴더 기본값은 임시 폴더 아래 `routeoptimizer/` 다.
+
+## 구조
+
+- `ga/` 유전 알고리즘
+- `core/` 평면/종단 생성, 평가, `core/bve/` BVE 변환
+- `out/`, `visual/` 엑셀, 지도, GUI 출력
+- `web/` Flask API 와 화면
+- `xref/` 공용 모듈 (DEM, 구조물, 수학)

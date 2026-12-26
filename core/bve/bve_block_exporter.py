@@ -25,7 +25,7 @@ class BVEBlcokExporter:
             for seg in curve_segments:
                 start = seg.bc_sta
                 end = seg.ec_sta
-                r = seg.radius
+                r = seg.signed_radius
                 c = 0.0
 
                 if start <= sta <= end:

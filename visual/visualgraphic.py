@@ -8,12 +8,14 @@ GA 결과를 folium 지도로 시각화 (로컬 전용).
 """
 import json
 import logging
+from pathlib import Path
 
 import folium
 
 logger = logging.getLogger(__name__)
 
 _COLORS = ["red", "blue", "green", "orange", "purple", "darkred", "cadetblue"]
+_PROFILE_JS = Path(__file__).parent / "script" / "profile.js"
 
 
 def visualize_routes_with_button(alignments, start, end, top_n=5, map_file="map.html"):
@@ -24,10 +26,12 @@ def visualize_routes_with_button(alignments, start, end, top_n=5, map_file="map.
     center = [(start[0] + end[0]) / 2, (start[1] + end[1]) / 2]
     m = folium.Map(location=center, zoom_start=7)
 
-    chart_div = """
+    # 결과 HTML 이 어디에 저장되든 동작하도록 스크립트를 본문에 포함
+    profile_js = _PROFILE_JS.read_text(encoding="utf-8")
+    chart_div = f"""
     <canvas id="profile_canvas" style="width:100%; height:300px;"></canvas>
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-    <script src="profile.js"></script>
+    <script>{{% raw %}}{profile_js}{{% endraw %}}</script>
     """
     m.get_root().html.add_child(folium.Element(chart_div))
 
@@ -39,7 +43,7 @@ def visualize_routes_with_button(alignments, start, end, top_n=5, map_file="map.
 
         popup_html = f"""
         ID: {alignment.get('ID')} <br>
-        Length: {_fmt(alignment.get('노선연장'), '.2f')} km<br>
+        Length: {_fmt_km(alignment.get('노선연장'))} km<br>
         Cost: {_fmt(alignment.get('공사비'), '.1f')} <br>
         Bridge Count: {alignment.get('교량갯수', 0)}<br>
         Tunnel Count: {alignment.get('터널갯수', 0)}<br>
@@ -129,6 +133,10 @@ def visualize_routes_with_button(alignments, start, end, top_n=5, map_file="map.
 
     m.save(map_file)
     logger.info("지도 시각화 파일(%s) 생성", map_file)
+
+
+def _fmt_km(meters) -> str:
+    return "-" if meters is None else f"{meters / 1000:.2f}"
 
 
 def _fmt(v, fmt: str) -> str:

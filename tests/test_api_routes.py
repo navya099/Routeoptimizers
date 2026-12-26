@@ -5,6 +5,7 @@ from unittest.mock import patch
 from flask import Flask
 
 from web.api_routes import api
+from xref.srtm30 import DemCoverageError
 
 
 class TestApiRoutes(unittest.TestCase):
@@ -28,6 +29,27 @@ class TestApiRoutes(unittest.TestCase):
             "start": "invalid", "end": [37.6, 127.1],
         })
         self.assertEqual(r.status_code, 400)
+
+    def test_rejects_nan_out_of_range_and_same_point(self):
+        ok = [37.6, 127.1]
+        for start in (["nan", 127.0], [None, 1], [137.5, 127.0], [37.5], ok):
+            with self.subTest(start=start), patch("web.api_routes.compute") as m:
+                r = self.client.post("/api/compute", json={"start": start, "end": ok})
+                self.assertEqual(r.status_code, 400)
+                m.assert_not_called()
+
+    def test_numeric_strings_are_converted(self):
+        with patch("web.api_routes.compute") as m:
+            m.return_value.top = []
+            self.client.post("/api/compute", json={"start": ["37.5", "127"], "end": [37.6, 127.1]})
+            self.assertEqual(m.call_args.kwargs["start"], (37.5, 127.0))
+
+    def test_dem_missing_is_reported(self):
+        with patch("web.api_routes.compute", side_effect=DemCoverageError("D:/secret")):
+            r = self.client.post("/api/compute", json={"start": [37.5, 127.0], "end": [37.6, 127.1]})
+        self.assertEqual(r.status_code, 422)
+        self.assertEqual(r.get_json()["error"], "dem_unavailable")
+        self.assertNotIn("secret", r.get_json()["message"])
 
     def test_invalid_numeric(self):
         r = self.client.post("/api/compute", json={

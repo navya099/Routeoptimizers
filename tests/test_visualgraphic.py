@@ -36,7 +36,11 @@ class TestVisualize(unittest.TestCase):
                 top_n=2, map_file=path,
             )
             self.assertTrue(os.path.exists(path))
-            self.assertGreater(os.path.getsize(path), 0)
+            with open(path, encoding="utf-8") as f:
+                html = f.read()
+            self.assertIn("function showProfile(", html)   # 외부 파일 의존 없음
+            self.assertNotIn('src="profile.js"', html)
+            self.assertIn("Length: 0.01 km", html)
 
     def test_empty_population(self):
         """빈 후보 → 크래시 없음."""

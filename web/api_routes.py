@@ -1,10 +1,12 @@
 # web/api_routes.py
 """GA 계산 API. 순수 compute 만 호출 (부수효과 없음)."""
 import logging
+import math
 
 from flask import Blueprint, jsonify, request
 
 from local.localentry import compute
+from xref.srtm30 import DemCoverageError
 
 logger = logging.getLogger(__name__)
 api = Blueprint("api", __name__)
@@ -17,8 +19,22 @@ MIN_CANDIDATES = 3
 MIN_GENERATIONS = 1
 
 
-def _error(msg: str, status: int = 400):
-    return jsonify(error="bad_request", message=msg), status
+def _error(msg: str, status: int = 400, code: str = "bad_request"):
+    return jsonify(error=code, message=msg), status
+
+
+def _parse_coord(value) -> tuple[float, float]:
+    """[위도, 경도] → 실수 튜플. 잘못된 값이면 ValueError."""
+    if not (isinstance(value, (list, tuple)) and len(value) == 2):
+        raise ValueError("must be [lat, lon]")
+    try:
+        lat, lon = float(value[0]), float(value[1])
+    except (TypeError, ValueError):
+        raise ValueError("must contain numbers") from None
+    # NaN/inf 도 이 비교에서 걸러진다
+    if not (math.fabs(lat) <= 90 and math.fabs(lon) <= 180):
+        raise ValueError("is out of range")
+    return lat, lon
 
 
 @api.route("/compute", methods=["POST"])
@@ -32,14 +48,15 @@ def compute_route():
     if start is None or end is None:
         return _error("'start' and 'end' are required")
 
-    # 좌표 검증 (2개 숫자 리스트)
-    for name, v in (("start", start), ("end", end)):
-        if not (isinstance(v, (list, tuple)) and len(v) == 2):
-            return _error(f"'{name}' must be [lat, lon]")
-        try:
-            float(v[0]); float(v[1])
-        except (TypeError, ValueError):
-            return _error(f"'{name}' must contain numbers")
+    try:
+        name = "start"
+        start = _parse_coord(start)
+        name = "end"
+        end = _parse_coord(end)
+    except ValueError as e:
+        return _error(f"'{name}' {e}")
+    if start == end:
+        return _error("'start' and 'end' must differ")
 
     # 파라미터 (기본값 + 상한 클램프)
     try:
@@ -47,7 +64,7 @@ def compute_route():
         n_generations = int(data.get("n_generations", 100))
         top_n = int(data.get("top_n", 10))
         chain = int(data.get("chain", 25))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return _error("numeric parameters required")
 
     n_candidates = max(MIN_CANDIDATES, min(n_candidates, MAX_CANDIDATES))
@@ -62,12 +79,15 @@ def compute_route():
 
     try:
         result = compute(
-            start=tuple(start), end=tuple(end),
+            start=start, end=end,
             n_candidates=n_candidates,
             n_generations=n_generations,
             top_n=top_n,
             chain=chain,
         )
+    except DemCoverageError:
+        logger.exception("DEM 없음")   # 폴더 경로는 응답에 노출하지 않음
+        return _error("노선 범위의 DEM 데이터가 없습니다", 422, "dem_unavailable")
     except Exception:
         logger.exception("compute 실패")
         return jsonify(error="internal_error"), 500

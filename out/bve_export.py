@@ -3,21 +3,18 @@ import os
 class BVEExporter:
     @staticmethod
     def export_plan(filepath, data):
-        bc = data['bc_stations']
-        ec = data['ec_stations']
-        r = data['radius_list']
+        with open(filepath, 'w', encoding='utf-8') as f:
+            for seg in data['segments']:
+                f.write(f'{seg.bc_sta:.2f},.curve {seg.signed_radius};0;\n')
+                f.write(f'{seg.ec_sta:.2f},.curve 0;0;\n')
 
-        with open(filepath, 'w') as f:
-            for b,e,r in zip(bc, ec, r):
-                f.write(f'{b:.2f},.curve {r};0;\n')
-                f.write(f'{e:.2f},.curve 0;0;\n')
     @staticmethod
     def export_profile(filepath, data):
         fg = data['fg_profile'] #리스트
         stations = [s for s, _ in fg]
 
         pitch = data['slopes']
-        with open(filepath, 'w') as f:
+        with open(filepath, 'w', encoding='utf-8') as f:
             for s,p in zip(stations, pitch):
                 f.write(f'{s},.pitch {p * 1000:.2f};\n')
 
@@ -47,7 +44,7 @@ class BVEExporter:
     @staticmethod
     def export_nori(filepath, data):
 
-        with open(filepath, 'w') as f:
+        with open(filepath, 'w', encoding='utf-8') as f:
             f.write(',;좌측사면\n')
             for l,_ in data:
                 f.write(f'{l}\n')

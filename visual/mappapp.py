@@ -2,7 +2,7 @@
 import logging
 import threading
 import time
-from queue import Queue
+from queue import Empty, Queue
 
 import tkinter as tk
 from tkinter import ttk, messagebox
@@ -10,8 +10,7 @@ from tkinter import ttk, messagebox
 import numpy as np
 from matplotlib import pyplot as plt
 import matplotlib.font_manager as fm
-from matplotlib.backends._backend_tk import NavigationToolbar2Tk
-from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk
 import contextily as ctx
 
 from xref.utils.coordinate_utils import convert_coordinates
@@ -104,7 +103,7 @@ class MapVisualizer(tk.Tk):
     def _poll_result(self):
         try:
             status, payload = self._result_queue.get_nowait()
-        except Exception:
+        except Empty:
             self.after(100, self._poll_result)
             return
 

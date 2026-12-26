@@ -3,10 +3,9 @@ from core.bve.commnd_genmerator import BVECommandGenerator
 
 class TerrainSyntaxMaker:
     @staticmethod
-    def run(elevlist) -> list:
+    def run(stations, elevlist) -> list:
         out = []
-        for i, elev in enumerate(elevlist):
-            pos = i * 25
+        for pos, elev in zip(stations, elevlist):
             height = TerrainSyntaxMaker.create_height(pos, elev)
             ground = TerrainSyntaxMaker.create_ground(pos, elev)
             nori = TerrainSyntaxMaker.create_nori(pos, elev, slope=1.5)

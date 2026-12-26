@@ -10,8 +10,8 @@ function showProfile(planElevs, groundElevs){
 
     if(window.profileChart) window.profileChart.destroy();
 
-    var planData = planElevs.map(([sta, elev]) => ({ x: sta, y: elev }));
-    var groundData = groundElevs.map(([sta, elev]) => ({ x: sta, y: elev }));
+    var planData = planElevs.map(([sta, elev]) => ({ x: sta / 1000, y: elev }));
+    var groundData = groundElevs.map(([sta, elev]) => ({ x: sta / 1000, y: elev }));
 
     window.profileChart = new Chart(ctx,{
         type:'line',

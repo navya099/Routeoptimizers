@@ -78,6 +78,10 @@ class TestFormatTop10(unittest.TestCase):
         top = format_top10(pop, 10)
         self.assertEqual(len(top), 1)
 
+    def test_steepest_grade_includes_downhill(self):
+        top = format_top10([self._make_candidate(0)], 10)   # slopes 0.01, -0.02
+        self.assertAlmostEqual(top[0]["최급기울기"], -20.0)
+
     def test_empty_radius_and_slopes(self):
         """빈 radius_list/slopes → 가드."""
         c = self._make_candidate(0)

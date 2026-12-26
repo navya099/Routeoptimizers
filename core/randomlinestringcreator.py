@@ -26,15 +26,16 @@ class RandomLineStringCreator:
             max_distance: 점 사이의 최대 거리
             min_end_distance: 끝점과 마지막점의 최소거리
         """
+        if start.distance(end) <= 0:
+            raise ValueError("시작점과 끝점이 같습니다")
+
         points = [start]
-        while True:
+        # 이미 끝점에 충분히 가까우면 중간점을 둘 수 없으므로 직선으로 연결
+        while points[-1].distance(end) > min_end_distance:
             if len(points) >= num_max_point:#최댓수를 넘으면 종료
                 break
             new_point = self._generate_random_point_near(points[-1], end, min_distance, max_distance)
-            if new_point.distance(points[-1]) <= max_distance: #점과 마지막점의 거리가 점 사이의 최대 거리보다 작은경우
-                points.append(new_point)
-            if new_point.distance(end) <= min_end_distance: #점과 끝점의 거리가 끝점과 마지막점의 최소거리보다 작은경우
-                break
+            points.append(new_point)
         points.append(end)
 
         self.linestring = LineString(points)

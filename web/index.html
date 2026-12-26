@@ -71,8 +71,8 @@ function showProfile(planElevs, groundElevs){
 
     if(profileChart) profileChart.destroy();
 
-    let planData = planElevs.map(([sta, elev]) => ({ x: sta, y: elev }));
-    let groundData = groundElevs.map(([sta, elev]) => ({ x: sta, y: elev }));
+    let planData = planElevs.map(([sta, elev]) => ({ x: sta / 1000, y: elev }));
+    let groundData = groundElevs.map(([sta, elev]) => ({ x: sta / 1000, y: elev }));
 
     profileChart = new Chart(canvas.getContext('2d'), {
         type:'line',
@@ -111,18 +111,32 @@ document.getElementById('computeBtn').addEventListener('click', async function()
     polylines.forEach(line => map.removeLayer(line));
     polylines = [];
     alignmentData = [];
-    if(profileChart) profileChart.destroy();
+    if(profileChart){ profileChart.destroy(); profileChart = null; }
 
     // 서버 요청
-    const response = await fetch('http://127.0.0.1:5000/api/compute', {
-        method:'POST',
-        headers:{'Content-Type':'application/json'},
-        body: JSON.stringify({ start, end })
-    });
-    const data = await response.json();
+    const btn = this;
+    btn.disabled = true;
+    btn.textContent = '계산 중...';
+    let routes;
+    try {
+        const response = await fetch('/api/compute', {
+            method:'POST',
+            headers:{'Content-Type':'application/json'},
+            body: JSON.stringify({ start, end })
+        });
+        const data = await response.json();
+        if(!response.ok) throw new Error(data.message || data.error);
+        routes = data.result;
+    } catch(err) {
+        alert('계산 실패: ' + err.message);
+        return;
+    } finally {
+        btn.disabled = false;
+        btn.textContent = '계산 실행';
+    }
 
     const colors = ['red','blue','green','orange','purple','darkred','cadetblue'];
-    data.forEach((a, idx)=>{
+    routes.forEach((a, idx)=>{
         alignmentData[idx] = a; // 전역 저장
 
         const color = colors[idx % colors.length];
@@ -130,7 +144,7 @@ document.getElementById('computeBtn').addEventListener('click', async function()
             .addTo(map)
             .bindPopup(`
                 ID: ${a.ID} <br>
-                Length: ${a.노선연장} <br>
+                Length: ${a.노선연장 == null ? "-" : (a.노선연장 / 1000).toFixed(2)} km<br>
                 Cost: ${a.공사비} <br>
                 <button onclick='showProfileByIndex(${idx})'>View Profile</button>
             `);

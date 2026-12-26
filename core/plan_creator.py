@@ -69,20 +69,16 @@ class PlanCreator:
         """
         return [adjust_radius_by_angle(angle, min_radius, max_radius) for angle in angles]
 
-    # core/plan_creator.py reconstruct_full_plan (수정)
-    # core/plan_creator.py reconstruct_full_plan (이 메서드만 수정)
     def reconstruct_full_plan(self, ip_linestring, angles, radius_list, chain,
                               min_arc_to_arc_distance: float = 100.0):
-        from core.curveadjuster import CurveAdjuster
-        from shapely import LineString
-
         lsp = LineStringProcessor(ip_linestring)
         ca = CurveAdjuster(ip_linestring, angles, radius_list)
         converged = ca.main_loop(min_arc_to_arc_distance=min_arc_to_arc_distance)
 
-        final_radius_list = list(ca.radius_list)
-
         curves = ca.segments
+        # 실제 삽입된 곡선만 (bc/ec_stations 와 1:1 대응)
+        final_radius_list = [c.radius for c in curves]
+
         start_points = [c.bc_coord for c in curves]
         end_points = [c.ec_coord for c in curves]
         center_points = [c.center_coord for c in curves]

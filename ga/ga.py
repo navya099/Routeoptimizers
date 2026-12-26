@@ -16,7 +16,8 @@ logger = logging.getLogger(__name__)
 
 class GeneticAlgorithm:
     def __init__(self, start, end, n_candidates=30, n_generations=20, chain=40,
-                 elite_ratio=0.2, mutation_rate=0.1):
+                 elite_ratio=0.2, mutation_rate=0.3, dem=None,
+                 mutation_distance=500.0, tournament_size=3):
         self.start = start
         self.end = end
         self.n_candidates = n_candidates
@@ -24,8 +25,10 @@ class GeneticAlgorithm:
         self.chain = chain
         self.elite_ratio = elite_ratio
         self.mutation_rate = mutation_rate
+        self.mutation_distance = mutation_distance   # IP 최대 이동량 (m)
+        self.tournament_size = tournament_size
 
-        self.gr = GenerateRoutes()
+        self.gr = GenerateRoutes(dem)
         self.evl = Evaluator()
         self.ac = PlanCreator(self.start, self.end, self.chain)
         self.population = []
@@ -75,8 +78,13 @@ class GeneticAlgorithm:
 
         n_elite = max(2, int(self.elite_ratio * len(valid)))
         elites = [self._clone_elite(c) for c in valid[:n_elite]]
-        parents = random.choices(valid, k=max(2, len(self.population)))
+        parents = [self._tournament(valid) for _ in range(max(2, len(self.population)))]
         return elites, parents
+
+    def _tournament(self, candidates: list[dict]) -> dict:
+        """무작위 k 개 중 최고 적합도 개체."""
+        k = min(self.tournament_size, len(candidates))
+        return max(random.sample(candidates, k), key=lambda c: c["fitness"])
 
     def _clone_elite(self, candidate: dict) -> dict:
         return {
@@ -109,13 +117,24 @@ class GeneticAlgorithm:
         return children
 
     def crossover_ip_list(self, ip1, ip2):
+        """
+        시점→종점 축 위의 한 지점에서 앞은 ip1, 뒤는 ip2 를 이어 붙인다.
+
+        IP 개수와 간격이 후보마다 달라 인덱스로 자르면 되돌아가는 노선이 생긴다.
+        """
         coords1 = list(ip1.coords)
         coords2 = list(ip2.coords)
-        n = min(len(coords1), len(coords2))
-        if n < 2:
-            return LineString(coords1)
-        cut = random.randint(1, n - 1)
-        return LineString(coords1[:cut] + coords2[cut:])
+        (x0, y0), (x1, y1) = coords1[0], coords1[-1]
+        dx, dy = x1 - x0, y1 - y0
+        length_sq = dx * dx + dy * dy
+        cut = random.random()
+
+        def progress(p):
+            return ((p[0] - x0) * dx + (p[1] - y0) * dy) / length_sq
+
+        head = [p for p in coords1[1:-1] if progress(p) < cut]
+        tail = [p for p in coords2[1:-1] if progress(p) >= cut]
+        return LineString([coords1[0], *head, *tail, coords1[-1]])
 
     def mutate_ip_list(self, ip_linestring):
         coords = list(ip_linestring.coords)
@@ -124,8 +143,9 @@ class GeneticAlgorithm:
         mutated = [coords[0]]
         for x, y in coords[1:-1]:
             if random.random() < self.mutation_rate:
-                mutated.append((x + random.uniform(-10, 10),
-                                y + random.uniform(-10, 10)))
+                d = self.mutation_distance
+                mutated.append((x + random.uniform(-d, d),
+                                y + random.uniform(-d, d)))
             else:
                 mutated.append((x, y))
         mutated.append(coords[-1])

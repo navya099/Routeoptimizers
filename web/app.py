@@ -3,7 +3,7 @@
 import logging
 import os
 
-from flask import Flask, jsonify, request, send_from_directory
+from flask import Flask, abort, jsonify, request, send_from_directory
 from flask_cors import CORS
 
 from web.api_routes import api
@@ -39,17 +39,14 @@ def create_app(config: dict | None = None) -> Flask:
     def index():
         return send_from_directory(base_dir, "index.html")
 
-    # 정적 리소스 + SPA fallback
+    # SPA fallback. 이 폴더에는 .py 소스가 있으므로 파일을 직접 서빙하지 않는다.
+    # 정적 파일이 필요하면 web/static/ 에 두면 /static/ 으로 제공된다.
     @app.route("/<path:path>")
     def static_or_spa(path: str):
         # API 경로는 SPA fallback 제외
         if path == "api" or path.startswith("api/"):
-            from flask import abort
             abort(404)
 
-        full = os.path.join(base_dir, path)
-        if os.path.isfile(full):
-            return send_from_directory(base_dir, path)
         return send_from_directory(base_dir, "index.html")
 
     # API 404 → JSON

@@ -1,0 +1,11 @@
+numpy
+shapely>=2.0
+pyproj
+rasterio
+flask
+flask-cors
+pandas
+openpyxl
+folium
+matplotlib
+contextily

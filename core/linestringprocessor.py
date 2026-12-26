@@ -10,6 +10,7 @@ LineString 처리: 각도 계산, 급각 정점 조정, 호 결합, 재샘플링
 import logging
 
 import numpy as np
+import shapely
 from shapely.geometry import LineString, Point
 
 from xref.utils.math_utils import draw_arc
@@ -25,10 +26,17 @@ class LineStringProcessor:
 
     # ------------------------------------------------------------------
     def process_linestring(self, tolerance: float = 60):
-        """각도 계산 → 급각 정점 조정 → 각도 재계산."""
-        self._calculate_angles()
-        self._adjust_linestring(tolerance)
-        self._calculate_angles()
+        """
+        각도 계산 → 급각 정점 제거를 급각이 없을 때까지 반복.
+
+        정점을 제거하면 이웃 정점의 각도가 바뀌어 새 급각이 생길 수 있다.
+        """
+        while True:
+            self._calculate_angles()
+            n_before = len(self.linestring.coords)
+            self._adjust_linestring(tolerance)
+            if len(self.linestring.coords) == n_before:
+                return
 
     def compute_angles_only(self) -> list[float]:
         """각도만 계산 (정점 조정 없음). GA crossover 후 사용."""
@@ -107,7 +115,12 @@ class LineStringProcessor:
 
     # ------------------------------------------------------------------
     def resample_linestring(self, interval: float = 40):
-        """일정 간격으로 재샘플링. stations 갱신, 중복점 제거."""
+        """
+        일정 간격으로 재샘플링. stations 갱신.
+
+        stations 는 원 선형을 따라 잰 거리이므로 항상 interval 의 배수
+        (마지막 점 제외)이고 단조 증가한다.
+        """
         if self.linestring is None or len(self.linestring.coords) < 2:
             return
 
@@ -120,13 +133,6 @@ class LineStringProcessor:
         if total_length - distances[-1] > 1e-6:
             distances.append(total_length)
 
-        new_points = [self.linestring.interpolate(d) for d in distances]
-
-        # 인접 중복점 제거
-        dedup = [new_points[0]]
-        for p in new_points[1:]:
-            if p.distance(dedup[-1]) > 1e-6:
-                dedup.append(p)
-
-        self.linestring = LineString(dedup)
-        self.stations = [self.linestring.project(p) for p in dedup]
+        points = shapely.line_interpolate_point(self.linestring, distances)
+        self.linestring = LineString(points)
+        self.stations = distances

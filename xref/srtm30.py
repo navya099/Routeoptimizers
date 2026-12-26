@@ -1,95 +1,97 @@
+# xref/srtm30.py
+"""SRTM 1arc DEM 표고 조회."""
+import logging
+import re
+from functools import lru_cache
+from pathlib import Path
+
+import numpy as np
 import rasterio
-import glob
-from rasterio.windows import Window
+
+import settings
+
+logger = logging.getLogger(__name__)
+
+_TILE_NAME = re.compile(r"^n(\d{2})_e(\d{3})_1arc_v3.*\.tif$", re.IGNORECASE)
+
+
+class DemCoverageError(ValueError):
+    """요청 범위를 덮는 DEM 타일이 없음."""
+
+
+@lru_cache(maxsize=8)
+def _load_tile(path: Path):
+    """타일을 한 번만 읽어 메모리에 보관. (표고 배열, 좌표→픽셀 변환) 반환."""
+    with rasterio.open(path) as ds:
+        band = ds.read(1).astype(np.float32)
+        if ds.nodata is not None:
+            band[band == ds.nodata] = np.nan
+        return band, ~ds.transform
+
 
 class SrtmDEM30:
-    def __init__(self, coords: list):
-        self.selected_files = []
-        self.selected_datasets = []  # ✅ dataset 객체를 직접 저장
-        self.max_lat = 0.0
-        self.min_lat = 0.0
-        self.max_lon = 0.0
-        self.min_lon = 0.0
-        self.dem_folder = r"D:\도면\DEM\stm30m"
-        self.dem_files = glob.glob(self.dem_folder + r"\n*_e*_1arc_v3*.tif")
-        self.datasets = [rasterio.open(f) for f in self.dem_files]
-        self.coords = coords
-        self._init()
+    """
+    폴더 안의 타일을 필요할 때만 읽는 DEM.
 
-    #초기화 메소드
-    def _init(self):
-        """초기화 메소드"""
-        self._find_boundary()
-        self._set_selected_files()
-        self._set_selected_datases()
+    인스턴스 하나를 모든 후보 평가에 재사용한다.
+    """
+    def __init__(self, dem_folder=None):
+        self.dem_folder = Path(dem_folder) if dem_folder else settings.dem_dir()
+        self._tiles: dict[tuple[int, int], Path] | None = None
 
-    def _find_boundary(self):
-        """최소 최대 범위선택"""
-        self.min_lon = min(lon for lon, lat in self.coords)
-        self.max_lon = max(lon for lon, lat in self.coords)
-        self.min_lat = min(lat for lon, lat in self.coords)
-        self.max_lat = max(lat for lon, lat in self.coords)
+    @property
+    def tiles(self) -> dict[tuple[int, int], Path]:
+        """(위도, 경도) 남서 모서리 → 타일 경로."""
+        if self._tiles is None:
+            tiles = {}
+            if self.dem_folder.is_dir():
+                for f in sorted(self.dem_folder.iterdir()):
+                    m = _TILE_NAME.match(f.name)
+                    if m:
+                        tiles.setdefault((int(m[1]), int(m[2])), f)
+            self._tiles = tiles
+        return self._tiles
 
-    #공개 API
-    def get_elevations(self):
-        """표고 리스트 반환용 API"""
-        elevations = []
-        for lon, lat in self.coords:
-            ele = 0
-            for ds in self.datasets:
-                if ds.bounds.left <= lon <= ds.bounds.right and ds.bounds.bottom <= lat <= ds.bounds.top:
-                    row, col = ds.index(lon, lat)
-                    ele = float(ds.read(1, window=Window(col, row, 1, 1))[0, 0])
-                    break
-            elevations.append(ele)
-        return elevations
-
-    def get_elevation(self, lon, lat):
-        """단일 표고 반환용 API
-        Argumnets:
-            lon: 경도
-            lat: 위도
+    def get_elevations(self, coords) -> list[float]:
         """
+        [(경도, 위도), ...] 의 표고 리스트.
 
-        ele = 0
-        for ds in self.datasets:
-            if ds.bounds.left <= lon <= ds.bounds.right and ds.bounds.bottom <= lat <= ds.bounds.top:
-                row, col = ds.index(lon, lat)
-                ele = float(ds.read(1, window=Window(col, row, 1, 1))[0, 0])
-                break
-        return ele
+        타일이 없는 지점은 바다로 보고 0, 결측 픽셀은 앞뒤 지점으로 보간한다.
+        어느 지점도 타일에 걸리지 않으면 DemCoverageError.
+        """
+        pts = np.asarray(coords, dtype=float).reshape(-1, 2)
+        elevations = np.zeros(len(pts))
+        keys = np.floor(pts[:, ::-1]).astype(int)   # (위도, 경도)
 
-    def _set_selected_files(self):
-        """범위내 dem파일 선택"""
-        selected_files = []
+        covered = False
+        for lat, lon in np.unique(keys, axis=0).tolist():
+            path = self.tiles.get((lat, lon))
+            if path is None:
+                logger.debug("DEM 타일 없음: n%02d_e%03d (표고 0 처리)", lat, lon)
+                continue
+            covered = True
+            band, inverse = _load_tile(path)
+            mask = (keys[:, 0] == lat) & (keys[:, 1] == lon)
+            lons, lats = pts[mask, 0], pts[mask, 1]
+            cols = inverse.a * lons + inverse.b * lats + inverse.c
+            rows = inverse.d * lons + inverse.e * lats + inverse.f
+            rows = np.clip(np.floor(rows).astype(int), 0, band.shape[0] - 1)
+            cols = np.clip(np.floor(cols).astype(int), 0, band.shape[1] - 1)
+            elevations[mask] = band[rows, cols]
 
-        for f in self.dem_files:
-            name = f.split("\\")[-1]
-            try:
-                lat_tile = int(name[1:3])
-                lon_tile = int(name[5:8])
-            except ValueError:
-                continue  # 파일명 형식 안 맞으면 무시
-            # KML 범위에 포함되거나 주변 1도 버퍼 포함
-            if self.min_lat - 1 <= lat_tile <= self.max_lat + 1 and self.min_lon - 1 <= lon_tile <= self.max_lon + 1:
-                selected_files.append(f)
-        #print(f"선택된 DEM 타일 수: {len(selected_files)}")
-        self.selected_files = selected_files
-        if not selected_files:
-            raise ValueError("KML 범위에 맞는 DEM 파일을 찾을 수 없습니다.")
+        if not covered:
+            raise DemCoverageError(
+                f"노선 범위에 맞는 DEM 타일을 찾을 수 없습니다 (폴더: {self.dem_folder})"
+            )
 
-    def _set_selected_datases(self):
-        """범위내 dem dataset 선택"""
-        selected = []
-        for ds in self.datasets:
-            b = ds.bounds
-            if (self.min_lat - 1 <= b.top and self.max_lat + 1 >= b.bottom and
-                    self.min_lon - 1 <= b.right and self.max_lon + 1 >= b.left):
-                selected.append(ds)
-        self.selected_datasets = selected
-        if not selected:
-            raise ValueError("KML 범위에 맞는 DEM 파일을 찾을 수 없습니다.")
+        missing = np.isnan(elevations)
+        if missing.all():
+            raise DemCoverageError("노선 전체가 DEM 결측 구간입니다")
+        if missing.any():
+            idx = np.arange(len(elevations))
+            elevations[missing] = np.interp(idx[missing], idx[~missing], elevations[~missing])
+        return elevations.tolist()
 
-    def close(self):
-        for ds in self.datasets:
-            ds.close()
+    def get_elevation(self, lon: float, lat: float) -> float:
+        """단일 지점 표고."""
+        return self.get_elevations([(lon, lat)])[0]

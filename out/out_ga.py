@@ -104,7 +104,7 @@ def format_top10(population, top_n: int) -> list[dict]:
             "터널갯수": len(tunnels),
             "곡선갯수": len(radius_list),
             "기울기갯수": len(slopes),
-            "최급기울기": (max(slopes) * 1000.0) if slopes else 0.0,
+            "최급기울기": (max(slopes, key=abs) * 1000.0) if slopes else 0.0,
             "최소곡선반경": min(radius_list) if radius_list else None,
             "fitness": _jsonable(cand.get("fitness")),
             "score": _jsonable(cand.get("score")),

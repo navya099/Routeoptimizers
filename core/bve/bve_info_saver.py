@@ -7,13 +7,10 @@ from core.util import Vector3
 class BVEInfoSaver:
     @staticmethod
     def save_info(filepath, blocks, formatter):
-        try:
-            with open(filepath, "w", encoding="utf-8") as f:
-                for block in blocks:
-                    f.write(formatter(block) + "\n")
-            print(f"[정보] 데이터가 '{filepath}'에 저장되었습니다.")
-        except Exception as e:
-            print(f"[오류] 파일 저장 실패: {e}")
+        with open(filepath, "w", encoding="utf-8") as f:
+            for block in blocks:
+                f.write(formatter(block) + "\n")
+        print(f"[정보] 데이터가 '{filepath}'에 저장되었습니다.")
 
     @staticmethod
     def save_curve_info(filepath, blocks: list[Curveblock]):

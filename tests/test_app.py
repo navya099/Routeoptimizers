@@ -44,6 +44,11 @@ class TestCreateApp(unittest.TestCase):
         self.assertIn("/", rules)
         self.assertIn("/api/compute", rules)
 
+    def test_python_source_not_served(self):
+        client = create_app({"TESTING": True}).test_client()
+        with client.get("/api_routes.py") as r:
+            self.assertNotIn(b"import", r.data)
+
     @patch("web.app.send_from_directory")
     def test_index_serves_html(self, mock_send):
         mock_send.return_value = "html"

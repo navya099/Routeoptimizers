@@ -7,6 +7,7 @@ from dataclasses import replace
 import numpy as np
 from myalignment.alignment import Alignment
 from myalignment.cant.curve import CantCriticalStation, CantCurve
+from myalignment.enum.spiraltype import SpiralType
 from myalignment.exception.alignment_error import AlignmentError
 from myalignment.profile import Profile, ProfileType
 from myalignment.rail.rail_alignment import RailAlignment
@@ -70,10 +71,11 @@ class RouteBuilder:
             samples = self.site.sample(tm_coords, self.costs.building.assumed_coverage)
             crossings = self.site.crossings(tm_coords)
 
+        curves = find_curves(alignment, self.standard)
         if vips is None:
             found = optimize_profile(stations, ground, samples, crossings, self.costs, self.standard,
                                      max_terminal_height=MAX_TERMINAL_HEIGHT,
-                                     height_step=self.height_step)
+                                     height_step=self.height_step, curves=curves)
             vip_stations, vip_elevs = found or (
                 ground_vip_stations(stations[-1], self.standard.vip_spacing), None)
             ends = (vip_elevs[0], vip_elevs[-1]) if found else (np.nan, np.nan)
@@ -85,7 +87,8 @@ class RouteBuilder:
             ends = self._terminal_elevations(where, vip_elevs, ground)
         vip_stations, vip_elevs = create_profile(
             stations, ground, vip_stations, vip_elevs, end_elevations=ends,
-            max_grade=self.standard.max_grade, terminal_grade=self.costs.station.max_grade,
+            max_grade=lambda s: self.standard.grade_limits(s, curves),
+            terminal_grade=self.costs.station.max_grade,
             spacing=self.standard.vip_spacing, max_break=self.standard.max_break)
         profile = self._vertical_curves(vip_stations, vip_elevs)
         if profile is None:
@@ -140,7 +143,8 @@ class RouteBuilder:
         try:
             plan = Alignment.from_pi_coords(
                 coords, radii=[None, *adjusted, None],
-                entry_lengths=[0.0, *(standard.spiral_length(r) for r in adjusted), 0.0])
+                entry_lengths=[0.0, *(standard.spiral_length(r) for r in adjusted), 0.0],
+                spiral_type=SpiralType.CubicParabola)      # 건설기준 규정 제8조 5항
         except AlignmentError as e:
             logger.debug("선형 생성 실패: %s", e)
             return None

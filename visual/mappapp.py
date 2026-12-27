@@ -45,18 +45,18 @@ class MapVisualizer(tk.Tk):
         self.fig, self.ax = plt.subplots(figsize=(8, 6))
 
         self.canvas = FigureCanvasTkAgg(self.fig, master=self)
-        self.canvas.get_tk_widget().pack(fill=tk.BOTH, expand=True)
+        # 조작줄과 도구 모음을 먼저 배치해야 지도가 커도 창 밖으로 밀려나지 않는다
+        control = ttk.Frame(self)
+        control.pack(side=tk.BOTTOM, fill=tk.X, pady=5)
         self.toolbar = NavigationToolbar2Tk(self.canvas, self)
         self.toolbar.update()
+        self.canvas.get_tk_widget().pack(fill=tk.BOTH, expand=True)
 
         # 이벤트 등록
         self.canvas.mpl_connect('pick_event', self.on_pick)
         self.canvas.mpl_connect('motion_notify_event', self.on_drag)
         self.canvas.mpl_connect('button_release_event', self.on_release)
 
-
-        control = ttk.Frame(self)
-        control.pack(fill=tk.X, pady=5)
 
         self._run_button = ttk.Button(control, text="실행", command=self.run)
         self._run_button.pack(side=tk.LEFT, padx=5)
@@ -67,6 +67,16 @@ class MapVisualizer(tk.Tk):
         self._class_box = ttk.Combobox(control, state="readonly", values=list(self._classes))
         self._class_box.current(class_names().index(DEFAULT_CLASS))
         self._class_box.pack(side=tk.LEFT, padx=5)
+
+        # 설계 조건. 등급을 고르면 그 기본값이 들어가고 바꿀 수 있다
+        self._options = {}
+        for key, label in (("station_count", "정거장 수(시종점 포함)"),
+                           ("platform_length", "승강장 길이(m)"), ("max_grade", "최급기울기(‰)")):
+            ttk.Label(control, text=label).pack(side=tk.LEFT, padx=(10, 2))
+            self._options[key] = tk.StringVar()
+            ttk.Entry(control, textvariable=self._options[key], width=6).pack(side=tk.LEFT)
+        self._class_box.bind("<<ComboboxSelected>>", self._fill_options)
+        self._fill_options()
 
         #초기 포인트 지정
         self.start = 14135232.111179,4518422.053022 #서울
@@ -81,6 +91,19 @@ class MapVisualizer(tk.Tk):
 
         self.update_plot("초기화")
 
+    def _fill_options(self, _event=None):
+        standard = load_standard(self._classes[self._class_box.get()])
+        station = standard.costs.station
+        self._options["station_count"].set(str(station.count))
+        self._options["platform_length"].set(f"{station.platform_length:g}")
+        self._options["max_grade"].set(f"{standard.max_grade * 1000:g}")
+
+    def _read_options(self) -> dict:
+        """입력란의 값. 비었으면 등급의 기본값(None). 숫자가 아니면 ValueError."""
+        text = {key: var.get().strip() for key, var in self._options.items()}
+        kinds = {"station_count": int, "platform_length": float, "max_grade": float}
+        return {key: kinds[key](v) if v else None for key, v in text.items()}
+
     def run(self):
         if not (self.start and self.end):
             messagebox.showwarning("경고", "시작점과 끝점을 먼저 선택하세요!")
@@ -92,6 +115,11 @@ class MapVisualizer(tk.Tk):
         end = (end_lonlat[1], end_lonlat[0])
 
         line_class = self._classes[self._class_box.get()]   # 위젯은 메인 스레드에서만 읽는다
+        try:
+            options = self._read_options()
+        except ValueError:
+            messagebox.showwarning("경고", "정거장 수는 정수, 승강장 길이와 최급기울기는 숫자로 입력하세요!")
+            return
         self._set_busy(True)
         self._result_queue = Queue()
 
@@ -100,7 +128,7 @@ class MapVisualizer(tk.Tk):
                 top = run_main_process(
                     start, end,
                     n_candidates=30, n_generations=50, top_n=10, chain=25,
-                    line_class=line_class,
+                    line_class=line_class, **options,
                 )
                 self._result_queue.put(("ok", top))
             except Exception as e:

@@ -1,20 +1,20 @@
 # 노선 등급별 선형 기준과 등급별로 다른 단가. 한 번의 탐색은 한 등급만 쓴다.
 #
-# 근거: KDI 세부지침(2021. 5.) 표 III-48 「철도건설규칙에 의한 설계속도별 주요 시설기준」
-#       (철도의 건설기준에 관한 규정 제2020-503호), 표 III-64 설계속도별 노반폭
-# 표에 없는 100km/h 는 70 과 120km/h 사이를 보간하고, 최소곡선반경만 규정의 식
-# 11.8 V^2 / (최대캔트 + 최대부족캔트) 와 하한 400m 를 쓴다.
+# 근거: 「철도의 건설기준에 관한 규정」 국토교통부고시 제2025-244호 (2025. 5. 16.)
+#       표에 없는 100km/h 는 각 조의 식으로 구했다.
 #
-# min_radius          최소 곡선반경 (m)
-# max_cant            최대 설정캔트 (mm)
-# max_deficiency      최대 부족캔트 (mm)
-# spiral_factor       완화곡선 길이 (m) = 이 값 x 캔트 (mm)
-# spiral_below        반경이 이보다 작은 곡선에 완화곡선을 둔다 (m)
-# min_element         직선과 원곡선의 최소 길이 (m)
-# max_grade           본선 최급기울기
-# vertical_radius     최소 종곡선 반경 (m)
+# min_radius          최소 곡선반경 (m). 제6조
+# max_cant            최대 설정캔트 (mm). 제7조
+# max_deficiency      최대 부족캔트 (mm). 제7조
+# spiral_factor       캔트 변화량에 대한 배수 C1. 제8조 4항
+# deficiency_factor   부족캔트 변화량에 대한 배수 C2. 제8조 4항
+# spiral_below        반경이 이보다 작은 곡선에 완화곡선을 둔다 (m). 제8조 1항
+# min_element         직선과 원곡선의 최소 길이 (m). 제9조
+# max_grade           본선 최급기울기. 제10조. 입력으로 바꿀 수 있다
+# emu_only            전기동차전용선. 아니면서 25 permil 을 넘으면 여객전용선으로 본다
+# vertical_radius     최소 종곡선 반경 (m). 제11조
+# min_break           기울기 차가 이 값 이상이면 종곡선을 둔다. 제11조 1항
 # vip_spacing         종단 변화점의 최소 간격 (m). 종곡선과 승강장이 들어갈 길이 [임시]
-# level_step          종단 탐색의 계획고 간격 (m). 결과의 정밀도를 정하며 설계 기준은 아니다
 #
 # [등급.costs.*] 는 costs.toml 의 같은 항목을 대신한다. 단위 백만원.
 # 터널과 교량 단가는 지침에 200km/h 초과 단면이 없어 모든 등급에 같은 값을 쓴다.
@@ -24,13 +24,15 @@ speed = 100
 min_radius = 400.0
 max_cant = 180.0
 max_deficiency = 130.0
-spiral_factor = 0.78
-spiral_below = 1740.0
-min_element = 52.0
-max_grade = 0.035               # 전동차 전용선. 표 III-48 의 기울기는 화물열차 기준이라 쓰지 않는다
-vertical_radius = 3720.0
+spiral_factor = 0.731
+deficiency_factor = 0.618
+spiral_below = 1422.0           # 11.8 V^2 / 83
+min_element = 50.0
+max_grade = 0.035               # 전기동차전용선
+emu_only = true
+vertical_radius = 3500.0
+min_break = 0.004
 vip_spacing = 500.0
-level_step = 4.0
 
 
 ["일반철도"]              # 자갈도상, 여객/화물 혼용
@@ -39,12 +41,13 @@ min_radius = 1100.0
 max_cant = 160.0
 max_deficiency = 100.0
 spiral_factor = 1.1
+deficiency_factor = 0.95
 spiral_below = 5000.0
 min_element = 80.0
-max_grade = 0.0125
+max_grade = 0.025               # 여객화물혼용선. 여객전용선은 35 permil 까지
 vertical_radius = 8000.0
+min_break = 0.004
 vip_spacing = 500.0
-level_step = 2.0
 
 ["일반철도".costs.track]
 rail = 2010             # 표 III-83 복선전철 일반부
@@ -65,12 +68,13 @@ min_radius = 2400.0
 max_cant = 180.0
 max_deficiency = 130.0
 spiral_factor = 1.85
+deficiency_factor = 1.55
 spiral_below = 24000.0
 min_element = 130.0
-max_grade = 0.025
+max_grade = 0.025               # 여객화물혼용선. 여객전용선은 35 permil 까지
 vertical_radius = 22000.0
+min_break = 0.001
 vip_spacing = 1000.0
-level_step = 4.0
 
 ["준고속철도".costs.track]
 rail = 2370             # 표 III-84 콘크리트도상 1.185 백만원/m x 2
@@ -97,13 +101,14 @@ speed = 350
 min_radius = 4700.0
 max_cant = 180.0
 max_deficiency = 130.0
-spiral_factor = 2.5
-spiral_below = 60000.0          # 11.8 V^2 / 부족캔트 변화량 한계값. 한계값 약 25mm 는 원문 확인 필요 [임시]
+spiral_factor = 2.55
+deficiency_factor = 2.15
+spiral_below = 57820.0          # 11.8 V^2 / 25
 min_element = 180.0
-max_grade = 0.035
+max_grade = 0.035               # 여객전용선
 vertical_radius = 40000.0
+min_break = 0.001
 vip_spacing = 1500.0
-level_step = 4.0
 
 ["고속철도".costs.track]
 rail = 2370

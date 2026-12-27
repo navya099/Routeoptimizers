@@ -3,16 +3,25 @@
 import copy
 import math
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from types import SimpleNamespace
+
+import numpy as np
 
 import settings
 from core.costs import load_costs
 
 DEFAULT_CLASS = "도시철도"
 CANT_STEP = 10.0          # 설정캔트의 단위 (mm)
-MIN_BREAK = 0.001         # 기울기 변화가 이보다 작으면 종곡선을 두지 않는다
+MIN_VERTICAL_LENGTH = 20.0      # 종곡선 최소 길이 (m). 제11조 4항
+MIXED_GRADE = 0.025       # 여객화물혼용선의 최급기울기. 제10조 1항
+LEGAL_GRADE = 0.035       # 여객전용선과 전기동차전용선의 최급기울기
+MIN_GRADE_LEVELS = 3      # 종단 탐색에서 최급기울기를 나눌 최소 단계 수
+
+
+class OptionError(ValueError):
+    """사용자가 고른 등급이나 설계 조건이 잘못되었다."""
 
 
 @dataclass(frozen=True)
@@ -27,10 +36,12 @@ class Standard:
     spiral_below: float
     min_element: float
     max_grade: float
+    deficiency_factor: float
     vertical_radius: float
+    min_break: float
     vip_spacing: float
-    level_step: float
     costs: SimpleNamespace
+    emu_only: bool = False
 
     def cant(self, radius: float) -> float:
         """
@@ -51,25 +62,104 @@ class Standard:
         """완화곡선 길이 (m). 필요 없으면 0."""
         if radius >= self.spiral_below:
             return 0.0
-        return math.ceil(self.spiral_factor * self.cant(radius) / 5 - 1e-9) * 5.0
+        length = max(self.spiral_factor * self.cant(radius),
+                     self.deficiency_factor * abs(self.deficiency(radius)))
+        return math.ceil(length / 5 - 1e-9) * 5.0
 
     def vertical_length(self, grade_break: float) -> float:
         """종곡선 길이 (m). 필요 없으면 0."""
         change = abs(grade_break)
-        return self.vertical_radius * change if change > MIN_BREAK else 0.0
+        if change < self.min_break - 1e-9:
+            return 0.0
+        return max(self.vertical_radius * change, MIN_VERTICAL_LENGTH)
 
     def max_break(self, spacing):
-        """변화점 간격이 spacing 일 때, 그 사이에 승강장이 들어갈 직선을 남기는 기울기 변화 한도."""
-        return (spacing - self.costs.station.platform_length) / self.vertical_radius
+        """변화점 간격이 spacing 일 때, 사이에 필요한 직선 길이를 남기는 기울기 변화 한도."""
+        return (spacing - self._straight_grade) / self.vertical_radius
+
+    @property
+    def _straight_grade(self) -> float:
+        """이웃 종곡선 사이에 남길 길이: 승강장, 그리고 같은 기울기의 최소 길이 (제10조 4항)."""
+        return max(self.costs.station.platform_length, 1.5 * self.speed / 3.6)
+
+    @property
+    def level_step(self) -> float:
+        """종단 탐색의 계획고 간격 (m). 완만한 노선일수록 촘촘하다."""
+        climb = self.max_grade * self.vip_spacing
+        return next((s for s in (4.0, 2.0, 1.0) if climb / s >= MIN_GRADE_LEVELS), 0.5)
+
+    @property
+    def passenger_only(self) -> bool:
+        """긴 급기울기의 제한을 받는 여객전용선인가."""
+        return not self.emu_only and self.max_grade > MIXED_GRADE + 1e-9
+
+    def grade_limits(self, stations, curves) -> np.ndarray:
+        """변화점 사이마다의 최급기울기. 곡선이 있으면 환산기울기 700/R permil 을 뺀다 (제10조 2항)."""
+        limits = np.full(len(stations) - 1, self.max_grade)
+        for c in curves:
+            touches = ((np.asarray(stations[:-1]) < c.ec_sta + c.spiral)
+                       & (np.asarray(stations[1:]) > c.bc_sta - c.spiral))
+            limits[touches] = np.minimum(limits[touches], self.max_grade - 0.7 / c.radius)
+        return limits
+
+    def for_distance(self, distance: float) -> "Standard":
+        """
+        시종점 거리에 정거장을 모두 둘 수 있게 종단 변화점 간격을 맞춘 기준.
+
+        Raises:
+            OptionError: 정거장 사이가 너무 짧을 때
+        """
+        between = distance / (self.costs.station.count - 1)
+        if self.costs.station.count == 2:
+            return self
+        shortest = self._straight_grade + 0.02 * self.vertical_radius    # 기울기 변화 20 permil 의 종곡선
+        if between < 2.5 * shortest:
+            most = 1 + int(distance // (2.5 * shortest))
+            raise OptionError(
+                f"정거장 간격이 너무 짧습니다. {self.name}는 이 구간에 정거장을 "
+                f"{max(most, 2)}개까지 둘 수 있습니다 (시종점 포함)")
+        return replace(self, vip_spacing=min(self.vip_spacing, between / 2.5))
 
 
 def class_names() -> list[str]:
     return list(_tables())
 
 
-def load_standard(name: str | None = None) -> Standard:
-    """등급 이름의 기준과 단가. 생략하면 DEFAULT_CLASS."""
-    return _load(name or DEFAULT_CLASS, settings.costs_file())
+def load_standard(name: str | None = None, station_count: int | None = None,
+                  platform_length: float | None = None,
+                  max_grade: float | None = None) -> Standard:
+    """
+    등급의 기준과 단가. 생략한 값은 등급의 기본값.
+
+    Args:
+        name: 생략하면 DEFAULT_CLASS
+        station_count: 시종점을 포함한 정거장 수
+        platform_length: 승강장 길이 (m)
+        max_grade: 최급기울기 (소수 비율)
+    Raises:
+        OptionError: 등급이 없거나 값이 허용 범위를 벗어날 때
+    """
+    base = _load(name or DEFAULT_CLASS, settings.costs_file())
+    if (station_count, platform_length, max_grade) == (None, None, None):
+        return base
+    costs = copy.deepcopy(base.costs)
+    spacing = base.vip_spacing
+    if station_count is not None:
+        costs.station.count = int(_within("정거장 수", station_count, 2, 100, "개"))
+    if platform_length is not None:
+        length = float(_within("승강장 길이", platform_length, 50, 600, "m"))
+        spacing += max(0.0, length - costs.station.platform_length)
+        costs.station.platform_length = length
+    if max_grade is not None:
+        _within("최급기울기", round(max_grade * 1000, 6), 5, LEGAL_GRADE * 1000, "‰")
+    return replace(base, costs=costs, vip_spacing=spacing,
+                   max_grade=base.max_grade if max_grade is None else float(max_grade))
+
+
+def _within(label: str, value, low, high, unit: str):
+    if not low <= value <= high:
+        raise OptionError(f"{label}는 {low:g}~{high:g}{unit} 사이여야 합니다")
+    return value
 
 
 @lru_cache(maxsize=1)
@@ -82,7 +172,7 @@ def _tables() -> dict:
 def _load(name: str, costs_file) -> Standard:
     tables = _tables()
     if name not in tables:
-        raise ValueError(f"노선 등급은 {', '.join(tables)} 중 하나여야 합니다: {name}")
+        raise OptionError(f"노선 등급은 {', '.join(tables)} 중 하나여야 합니다: {name}")
     values = dict(tables[name])
     costs = copy.deepcopy(load_costs(costs_file))
     for table, items in values.pop("costs", {}).items():

@@ -97,7 +97,7 @@ def _violation_sheet(entries) -> pd.DataFrame:
 
 
 def _stop_sheet(entries) -> pd.DataFrame:
-    columns = {"name": "이름", "station": "측점", "kind": "형식", "height": "계획고-지반고",
+    columns = {"name": "이름", "station": "측점", "kind": "형식", "height": "계획고-지반고", "radius": "곡선반경",
                "cost": "공사비(백만원)", "lat": "위도", "lon": "경도"}
     rows = [{"ID": e["ID"], **s} for e in entries for s in e["정거장목록"]]
     return pd.DataFrame(rows, columns=["ID", *columns]).rename(columns=columns).round(

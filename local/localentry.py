@@ -14,7 +14,7 @@ from pathlib import Path
 
 import settings
 from core.bve.bve_process import BVEProcess
-from core.run import run_process
+from core.run import run_process, straight_distance
 from core.standards import load_standard
 from ga.candidate import Candidate
 from gis.crossings import analyze_route
@@ -39,14 +39,23 @@ class ProcessResult:
 # 순수 계산 (웹/로컬 공유)
 # ------------------------------------------------------------------
 def compute(start, end, n_candidates, n_generations, top_n, chain,
-            line_class: str | None = None) -> ProcessResult:
+            line_class: str | None = None,
+            station_count: int | None = None, platform_length: float | None = None,
+            max_grade: float | None = None) -> ProcessResult:
     """
     현장 지도 준비 + GA 실행 + 결과 포맷팅. 결과 파일은 만들지 않는다.
 
     Args:
         line_class: 노선 등급 (standards.toml). 모든 대안이 이 등급의 기준을 따른다
+        station_count: 시종점을 포함한 정거장 수
+        platform_length: 승강장 길이 (m)
+        max_grade: 최급기울기 (‰)
+    Raises:
+        core.standards.OptionError: 설계 조건이 잘못되었을 때
     """
-    standard = load_standard(line_class)
+    standard = load_standard(
+        line_class, station_count, platform_length,
+        None if max_grade is None else max_grade / 1000).for_distance(straight_distance(start, end))
     site = load_site(start, end)
     results = run_process(start, end, n_candidates, n_generations, chain, site, standard)
     top = format_top10(results, top_n)
@@ -97,15 +106,15 @@ def run_bve(raw_results: list[Candidate]) -> None:
 # 로컬 파이프라인 (기존 run_main_process 대체)
 # ------------------------------------------------------------------
 def run_main_process(start, end, n_candidates, n_generations, top_n, chain,
-                     output_dir: Path | None = None, line_class: str | None = None) -> list[dict]:
+                     output_dir: Path | None = None, **options) -> list[dict]:
     """
     로컬 파이프라인: 계산 → 엑셀 → 시각화 → BVE.
 
     Args:
-        line_class: 노선 등급
+        options: 노선 등급과 설계 조건 (compute 참고)
         output_dir: 출력 디렉토리 (기본: OS 임시 디렉토리/mapviz)
     """
-    result = compute(start, end, n_candidates, n_generations, top_n, chain, line_class)
+    result = compute(start, end, n_candidates, n_generations, top_n, chain, **options)
 
     if output_dir is None:
         output_dir = Path(tempfile.gettempdir()) / "mapviz"

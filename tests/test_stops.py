@@ -6,7 +6,8 @@ import pytest
 
 from core.costs import load_costs
 from core.sections import SiteSamples, build_sections
-from core.stops import place_stops, underground_cost
+from core.route import Curve
+from core.stops import place_stops, platform_radius, underground_cost
 
 COSTS = load_costs()
 STATIONS = np.arange(0, 10001, 50.0)
@@ -14,12 +15,12 @@ N = len(STATIONS) - 1
 SURFACE_COST = 11300 + 6580
 
 
-def stops(height, design=None, site=None, costs=COSTS):
+def stops(height, design=None, site=None, costs=COSTS, curves=()):
     height = np.broadcast_to(np.asarray(height, dtype=float), STATIONS.shape)
     design = np.full(N + 1, 100.0) if design is None else design
     sections = build_sections(STATIONS, design, design - height,
                               site or SiteSamples.empty(N), costs)
-    return place_stops(STATIONS, sections, costs)
+    return place_stops(STATIONS, sections, costs, curves)
 
 
 def test_even_spacing_on_uniform_route():
@@ -99,3 +100,16 @@ def test_route_shorter_than_platform():
     s = np.array([0.0, 50, 100])
     sections = build_sections(s, np.zeros(3), np.zeros(3), SiteSamples.empty(2), COSTS)
     assert [x.station for x in place_stops(s, sections, COSTS)] == [50, 50, 50]
+
+
+def test_intermediate_avoids_curve():
+    curve = Curve(4600, 5400, 1000.0, 1, 100, 100)
+    middle = stops(0.0, curves=[curve])[1]
+    assert middle.radius == float("inf")
+    assert middle.station + 100 <= 4500 or middle.station - 100 >= 5500
+
+
+def test_platform_on_unavoidable_curve_reports_radius():
+    curve = Curve(100, 9900, 500.0, 1, 100, 50)
+    assert [s.radius for s in stops(0.0, curves=[curve])] == [500.0] * 3
+    assert platform_radius(0, 50, [curve]) == float("inf")

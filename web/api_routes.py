@@ -6,7 +6,7 @@ import math
 from flask import Blueprint, jsonify, request
 
 from local.localentry import compute
-from core.standards import DEFAULT_CLASS, class_names, load_standard
+from core.standards import DEFAULT_CLASS, OptionError, class_names, load_standard
 from gis.osm import OsmUnavailableError
 from out.comparison_report import render_comparison_report
 from xref.srtm30 import DemCoverageError
@@ -46,7 +46,22 @@ def classes_route():
     standards = [load_standard(name) for name in class_names()]
     return jsonify(default=DEFAULT_CLASS, classes=[
         {"name": s.name, "speed": s.speed, "min_radius": s.min_radius,
-         "max_grade": s.max_grade * 1000} for s in standards])
+         "max_grade": s.max_grade * 1000, "station_count": s.costs.station.count,
+         "platform_length": s.costs.station.platform_length} for s in standards])
+
+
+def _parse_option(data, name: str, kind) -> float | None:
+    """선택 입력. 비었으면 None(등급 기본값), 숫자가 아니면 ValueError."""
+    value = data.get(name)
+    if value is None or value == "":
+        return None
+    try:
+        number = float(value)
+        if isinstance(value, bool) or not math.isfinite(number) or kind(number) != number:
+            raise ValueError
+    except (TypeError, ValueError):
+        raise ValueError(f"'{name}' must be a number") from None
+    return kind(number)
 
 
 @api.route("/compute", methods=["POST"])
@@ -74,6 +89,16 @@ def compute_route():
     if line_class not in class_names():
         return _error(f"'line_class' must be one of {', '.join(class_names())}")
 
+    try:
+        options = {
+            "line_class": line_class,
+            "station_count": _parse_option(data, "station_count", int),
+            "platform_length": _parse_option(data, "platform_length", float),
+            "max_grade": _parse_option(data, "max_grade", float),
+        }
+    except ValueError as e:
+        return _error(str(e))
+
     # 파라미터 (기본값 + 상한 클램프)
     try:
         n_candidates = int(data.get("n_candidates", 40))
@@ -90,7 +115,7 @@ def compute_route():
 
     logger.info(
         "compute %s start=%s end=%s n_candidates=%d n_generations=%d chain=%d",
-        line_class, start, end, n_candidates, n_generations, chain,
+        options, start, end, n_candidates, n_generations, chain,
     )
 
     try:
@@ -100,8 +125,10 @@ def compute_route():
             n_generations=n_generations,
             top_n=top_n,
             chain=chain,
-            line_class=line_class,
+            **options,
         )
+    except OptionError as e:
+        return _error(str(e), code="bad_option")
     except DemCoverageError:
         logger.exception("DEM 없음")   # 폴더 경로는 응답에 노출하지 않음
         return _error("노선 범위의 DEM 데이터가 없습니다", 422, "dem_unavailable")

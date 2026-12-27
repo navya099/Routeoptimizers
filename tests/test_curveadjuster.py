@@ -3,6 +3,7 @@ import math
 
 import pytest
 from myalignment.alignment import Alignment
+from myalignment.enum.spiraltype import SpiralType
 
 from core.curveadjuster import fit_curves, smallest_radius, tangent_length, turns
 from core.standards import class_names, load_standard
@@ -41,7 +42,8 @@ def test_elements_keep_minimum_length(standard, wish):
     radii, _ = fit_curves(coords, [wish, wish], standard)
     spirals = [standard.spiral_length(r) for r in radii]
     plan = Alignment.from_pi_coords(coords, radii=[None, *radii, None],
-                                    entry_lengths=[0.0, *spirals, 0.0])
+                                    entry_lengths=[0.0, *spirals, 0.0],
+                                    spiral_type=SpiralType.CubicParabola)
     kinds = {}
     for e in plan:
         kinds.setdefault(e.entity_type.name, []).append(e.length)

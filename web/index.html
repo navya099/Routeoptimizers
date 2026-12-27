@@ -16,6 +16,7 @@
         #summary th:nth-child(-n+2), #summary td:nth-child(-n+2) { text-align:left; }
         #summary tbody tr { cursor:pointer; }
         #summary tbody tr:hover { background:#f3f3f3; }
+        input[type=number] { width:5em; }
         #profile_canvas { width:100%; height:300px; }
     </style>
 </head>
@@ -24,6 +25,9 @@
     <div id="map"></div>
     <label for="lineClass">노선 등급</label>
     <select id="lineClass"></select>
+    <label>정거장 수(시종점 포함) <input id="stationCount" type="number" min="2" max="100" step="1"></label>
+    <label>승강장 길이(m) <input id="platformLength" type="number" min="50" max="600" step="any"></label>
+    <label>최급기울기(‰) <input id="maxGrade" type="number" min="5" max="35" step="any"></label>
     <button id="computeBtn">계산 실행</button>
     <button id="reportBtn" hidden>대안 비교 보고서 열기</button>
     <table id="summary" hidden>
@@ -145,6 +149,7 @@ function showStops(stops){
         }).bindPopup(`정거장 ${s.name} (${s.kind})<br>
             STA ${s.station.toFixed(0)} m<br>
             계획고-지반고 ${s.height.toFixed(1)} m<br>
+            ${s.radius == null ? '' : `곡선 승강장 R ${s.radius.toFixed(0)} m<br>`}
             ${Math.round(s.cost / 100).toLocaleString()} 억원`).addTo(crossingLayer);
     });
 }
@@ -167,12 +172,20 @@ function showProfileByIndex(idx){
 }
 
 // 노선 등급 목록. 대안은 모두 고른 등급의 기준으로 만든다
+// 정거장 수, 승강장 길이, 최급기울기는 등급을 고르면 그 기본값이 들어가고 바꿀 수 있다
+const OPTION_INPUTS = {station_count:'stationCount', platform_length:'platformLength', max_grade:'maxGrade'};
 fetch('/api/classes').then(r => r.json()).then(data => {
     const select = document.getElementById('lineClass');
     data.classes.forEach(c => {
-        const text = `${c.name} ${c.speed}km/h (R≥${c.min_radius.toLocaleString()}m, ${c.max_grade}‰)`;
+        const text = `${c.name} ${c.speed}km/h (R≥${c.min_radius.toLocaleString()}m)`;
         select.add(new Option(text, c.name, false, c.name === data.default));
     });
+    const fill = () => {
+        const chosen = data.classes.find(c => c.name === select.value);
+        for (const [key, id] of Object.entries(OPTION_INPUTS)) document.getElementById(id).value = chosen[key];
+    };
+    select.addEventListener('change', fill);
+    fill();
 }).catch(err => console.error('노선 등급을 불러오지 못했습니다', err));
 
 // 대안 요약표. 행을 누르면 지도에서 그 노선을 연다
@@ -206,6 +219,11 @@ document.getElementById('computeBtn').addEventListener('click', async function()
         return;
     }
 
+    // 비워 두면 등급의 기본값
+    const inputs = Object.entries(OPTION_INPUTS).map(([key, id]) => [key, document.getElementById(id)]);
+    if(!inputs.every(([, input]) => input.reportValidity())) return;
+    const options = Object.fromEntries(inputs.map(([key, input]) => [key, input.value]));
+
     // 기존 Polyline 제거
     polylines.forEach(line => map.removeLayer(line));
     polylines = [];
@@ -224,7 +242,7 @@ document.getElementById('computeBtn').addEventListener('click', async function()
         const response = await fetch('/api/compute', {
             method:'POST',
             headers:{'Content-Type':'application/json'},
-            body: JSON.stringify({ start, end, line_class: document.getElementById('lineClass').value })
+            body: JSON.stringify({ start, end, line_class: document.getElementById('lineClass').value, ...options })
         });
         const data = await response.json();
         if(!response.ok) throw new Error(data.message || data.error);

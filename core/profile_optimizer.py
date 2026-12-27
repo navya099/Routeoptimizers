@@ -15,18 +15,19 @@ from core.sections import (
     classify, is_box, river_excess, section_costs, section_shortfalls, shortfall_prices,
 )
 from core.standards import Standard
-from core.stops import station_costs, stop_windows
+from core.stops import curve_dislike, platform_radius, station_costs, stop_windows
 
 HEIGHT_RANGE = (-90.0, 60.0)  # 비용을 미리 계산해 두는 (계획고 - 지반고)
 CLIMB_PRICE = 5.0             # 비용이 같으면 오르내림이 적은 종단을 고르게 한다 (백만원/m)
 
 
 def optimize_profile(stations, ground, site, crossings, costs, standard: Standard,
-                     max_terminal_height=15.0, height_step=2.0) -> tuple[np.ndarray, np.ndarray] | None:
+                     max_terminal_height=15.0, height_step=2.0, curves=()) -> tuple[np.ndarray, np.ndarray] | None:
     """
     Args:
         site: 구간별 SiteSamples
         crossings: [(측점, 단가 이름)]
+        curves: core.route.Curve 목록. 곡선에서는 기울기를 줄이고 승강장을 피한다
         height_step: 비용표의 높이 간격 (m). 작을수록 여유고와 이격을 정확히 지킨다
     Returns:
         (VIP 측점, 계획고). 조건을 만족하는 종단이 없거나 노선이 너무 짧으면 None
@@ -46,6 +47,7 @@ def optimize_profile(stations, ground, site, crossings, costs, standard: Standar
     steps = int(max_grade * gaps.max() / level_step + 1e-9)
     shift = np.arange(-steps, steps + 1)
     rise = shift * level_step
+    limits = standard.grade_limits(vips, curves)
     n_levels = len(levels)
     before = np.arange(n_levels)[:, None] - shift       # 도착 높이, 변화량 → 출발 높이
     outside = (before < 0) | (before >= n_levels)
@@ -55,7 +57,7 @@ def optimize_profile(stations, ground, site, crossings, costs, standard: Standar
     segment = np.searchsorted(vips, middle, side="right") - 1
     mid_ground = (ground[:-1] + ground[1:]) / 2
     windows = stop_windows(stations[-1], c)
-    stop_at = [_stop_table(*pair, levels, rise, stations, mid_ground, site, costs)
+    stop_at = [_stop_table(*pair, levels, rise, stations, mid_ground, site, costs, curves)
                for pair in zip(vips, vips[1:])]
 
     # best[p, z, j]: 높이 z 에 기울기 j 로 도착하는 최소 비용.
@@ -74,7 +76,7 @@ def optimize_profile(stations, ground, site, crossings, costs, standard: Standar
         cost = table[inside, row.clip(0, len(heights) - 1)].sum(axis=2)
         cost = cost + np.abs(rise) * CLIMB_PRICE
         grade = np.abs(rise) / gaps[i]
-        cost[:, grade > max_grade + 1e-9] = np.inf
+        cost[:, grade > limits[i] + 1e-9] = np.inf
         cost[outside] = np.inf
         level = grade <= c.max_grade + 1e-9
         if i in (0, last):                                 # 시종점 정거장
@@ -174,11 +176,12 @@ def _interval_table(stations, ground, site, crossings, costs, heights) -> np.nda
     return table
 
 
-def _stop_table(a, b, levels, rise, stations, ground, site, costs) -> np.ndarray:
+def _stop_table(a, b, levels, rise, stations, ground, site, costs, curves) -> np.ndarray:
     """VIP a~b 가운데(시종점은 노선 끝)에 정거장을 둘 때의 비용 (도착 높이, 변화량)."""
     half = costs.station.platform_length / 2
     center = half if a == 0 else b - half if b == stations[-1] else (a + b) / 2
     middle = (stations[:-1] + stations[1:]) / 2
     on = np.flatnonzero(np.abs(middle - center) <= half)
     z = levels[:, None] - rise * (b - center) / (b - a)
-    return station_costs(z - ground[on].mean(), np.diff(stations)[on], site.take(on), costs)
+    return (station_costs(z - ground[on].mean(), np.diff(stations)[on], site.take(on), costs)
+            + curve_dislike(platform_radius(center - half, center + half, curves), costs.station))

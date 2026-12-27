@@ -1,5 +1,7 @@
 # tests/test_stops.py
 import copy
+import dataclasses
+import json
 
 import numpy as np
 import pytest
@@ -113,3 +115,12 @@ def test_platform_on_unavoidable_curve_reports_radius():
     curve = Curve(100, 9900, 500.0, 1, 100, 50)
     assert [s.radius for s in stops(0.0, curves=[curve])] == [500.0] * 3
     assert platform_radius(0, 50, [curve]) == float("inf")
+
+
+def test_results_can_be_sent_as_json():
+    """numpy 값이 섞이면 웹 응답이 실패한다. 측점이 numpy 값인 실제 노선과 같은 조건."""
+    length = STATIONS[-1]
+    assert isinstance(length, np.generic)
+    sections = build_sections(STATIONS, np.full(len(STATIONS), 10.0), np.full(len(STATIONS), 10.0),
+                              SiteSamples.empty(len(STATIONS) - 1), COSTS)
+    json.dumps([dataclasses.asdict(s) for s in place_stops(STATIONS, sections, COSTS)])

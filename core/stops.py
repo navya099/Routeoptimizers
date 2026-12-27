@@ -217,7 +217,7 @@ def place_stops(stations, sections: Sections, costs, curves=(), fixed=()) -> lis
             wanted, i, name = next(kinds_left, None), m - n, "종점"
         else:
             low, high = windows[k - 1]
-            pinned = low == high
+            pinned = bool(low == high)      # numpy 값이면 웹 응답(JSON)으로 못 보낸다
             wanted = next(kinds_left, None) if pinned else None
             off = np.abs(center - (low + high) / 2)
             # 지정 정거장은 측점 간격 안에서 승강장이 종곡선에 걸리지 않는 쪽으로 맞춘다

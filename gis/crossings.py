@@ -1,5 +1,5 @@
 # gis/crossings.py
-"""노선과 OSM 객체의 횡단/저촉 분석. 적합도에는 아직 반영하지 않는다."""
+"""노선과 OSM 객체의 횡단/저촉 분석. 평가용 요약은 crossing_points."""
 from dataclasses import asdict, dataclass
 
 import numpy as np
@@ -88,15 +88,9 @@ def analyze_route(route: Route, layers: osm.OsmLayers,
 def _water_crossings(route, line, layers) -> list[Crossing]:
     """수면(면) 횡단. 면이 없는 하천은 중심선으로 보완한다."""
     water, rivers = layers[osm.WATER], layers[osm.RIVER]
-    spans = [
-        (start, end, water.classes[i], water.names[i])
-        for i in water.intersecting(line)
-        if not water.underground[i]
-        for start, end in _spans(line, water.geometries[i])
-    ]
-    merged = _merge(spans, gap=1.0)
+    merged = _merge(_layer_spans(line, water), gap=1.0)
 
-    centers = _line_hits(line, rivers)
+    centers = _layer_spans(line, rivers)
     out = []
     for start, end, cls, name in merged:
         # 수면에는 이름이 없는 경우가 많아 그 안을 지나는 중심선 이름을 쓴다
@@ -110,26 +104,36 @@ def _water_crossings(route, line, layers) -> list[Crossing]:
 
 
 def _line_crossings(route, line, layer, kind) -> list[Crossing]:
+    return [_crossing(route, kind, cls, name, start, end)
+            for start, end, cls, name in _facility_spans(line, layer)]
+
+
+def _facility_spans(line, layer) -> list[tuple]:
     """도로/철도 횡단. 이름 있는 시설 곁의 이름 없는 램프, 측선은 그 시설로 본다."""
-    hits = _line_hits(line, layer)
+    hits = _layer_spans(line, layer)
     named = _merge([h for h in hits if h[3]], MERGE_DISTANCE, same_name=True)
     unnamed = _merge([
         h for h in hits if not h[3] and not any(
             h[0] - end <= MERGE_DISTANCE and start - h[1] <= MERGE_DISTANCE
             for start, end, _, _ in named)
     ], MERGE_DISTANCE)
-    return [_crossing(route, kind, cls, name, start, end)
-            for start, end, cls, name in named + unnamed]
+    return named + unnamed
 
 
-def _line_hits(line, layer) -> list[tuple]:
-    """지상 선형 시설과 만나는 구간 [(시작, 끝, 등급, 이름)]."""
-    return [
-        (start, end, layer.classes[i], layer.names[i])
-        for i in layer.intersecting(line)
-        if not layer.underground[i]
-        for start, end in _spans(line, layer.geometries[i])
+def crossing_points(line, layers) -> list[tuple[float, str]]:
+    """평가용 횡단 [(측점, 등급)]. 수면은 구간 조건으로 따로 다루므로 제외한다."""
+    out = [((start + end) / 2, cls)
+           for start, end, cls, _ in _facility_spans(line, layers[osm.ROAD])]
+    out += [((start + end) / 2, "rail")
+            for start, end, _, _ in _facility_spans(line, layers[osm.RAIL])]
+    water = _merge(_layer_spans(line, layers[osm.WATER]), gap=1.0)
+    out += [
+        ((start + end) / 2, "waterway")
+        for start, end, _, _ in _merge(
+            _layer_spans(line, layers[osm.RIVER]), MERGE_DISTANCE, same_name=True)
+        if not any(w[0] - 1 <= start <= w[1] + 1 for w in water)
     ]
+    return out
 
 
 def _crossing(route, kind, cls, name, start, end) -> Crossing:
@@ -156,12 +160,7 @@ def _structure_at(route, station) -> str:
 # 저촉
 # ------------------------------------------------------------------
 def _encroachments(line, layer, kind) -> list[Encroachment]:
-    spans = [
-        (start, end, layer.classes[i], layer.names[i])
-        for i in layer.intersecting(line)
-        for start, end in _spans(line, layer.geometries[i])
-        if end > start
-    ]
+    spans = [s for s in _layer_spans(line, layer) if s[1] > s[0]]
     return [Encroachment(_LABELS[kind], cls, name, float(start), float(end))
             for start, end, cls, name in _merge(spans, gap=1.0)]
 
@@ -181,19 +180,27 @@ def _buildings(route, line, layers, half_width) -> tuple[int, float, int]:
 # ------------------------------------------------------------------
 # 측점 구간 계산
 # ------------------------------------------------------------------
-def _spans(line, geometry) -> list[tuple[float, float]]:
-    """line 이 geometry 와 겹치는 측점 구간. 점으로 만나면 길이 0."""
-    # get_parts 두 번: GeometryCollection 안의 Multi* 까지 푼다
-    parts = shapely.get_parts(shapely.get_parts(shapely.intersection(line, geometry)))
-    is_line = shapely.get_dimensions(parts) == 1
-    merged = shapely.get_parts(shapely.line_merge(shapely.multilinestrings(parts[is_line])))
-    out = []
-    for part in [*parts[~is_line], *merged]:
-        if part.is_empty:
-            continue
-        stations = shapely.line_locate_point(line, shapely.points(shapely.get_coordinates(part)))
-        out.append((float(stations.min()), float(stations.max())))
-    return out
+def _layer_spans(line, layer) -> list[tuple[float, float, str, str]]:
+    """지상 객체와 겹치는 측점 구간 [(시작, 끝, 등급, 이름)]. 점으로 만나면 길이 0."""
+    index = np.array([i for i in layer.intersecting(line) if not layer.underground[i]], dtype=int)
+    if not len(index):
+        return []
+    parts, owner = shapely.get_parts(
+        shapely.intersection(line, layer.geometries[index]), return_index=True)
+    # GeometryCollection 안의 Multi* 까지 푼다
+    parts, nested = shapely.get_parts(parts, return_index=True)
+    owner = owner[nested]
+    coords, part_of = shapely.get_coordinates(parts, return_index=True)
+    stations = shapely.line_locate_point(line, shapely.points(coords))
+    first = np.flatnonzero(np.diff(part_of, prepend=-1))   # 도형별 첫 좌표
+    if not len(first):
+        return []
+    return [
+        (float(lo), float(hi), layer.classes[i], layer.names[i])
+        for lo, hi, i in zip(np.minimum.reduceat(stations, first),
+                             np.maximum.reduceat(stations, first),
+                             index[owner[part_of[first]]])
+    ]
 
 
 def _merge(spans, gap: float, same_name: bool = False) -> list[tuple]:

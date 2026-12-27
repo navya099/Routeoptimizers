@@ -50,7 +50,8 @@ def _format(index: int, cand: Candidate) -> dict:
         "최급기울기": float(max(slopes, key=abs)) * 1000.0,
         "최소곡선반경": float(min(radii)) if radii else None,
         "fitness": float(evaluation.fitness),
-        "score": float(evaluation.score),
+        "사업비내역": {k: round(v, 1) for k, v in evaluation.breakdown.items()},
+        "조건위반": {k: round(v, 1) for k, v in evaluation.violations.items()},   # 연장 (m)
         "coords": [[float(lat), float(lon)] for lon, lat in route.wgs_coords],
         "fls": [[float(s), float(e)] for s, e in route.pvis],
         "grounds": [[float(s), float(e)] for s, e in zip(route.stations, route.ground_elevs)],

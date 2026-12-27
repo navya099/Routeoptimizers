@@ -1,10 +1,13 @@
 # core/route.py
 """노선 하나. 기하는 MyAlignment 의 Alignment 가 전담한다."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
+import numpy as np
 from myalignment.alignment import Alignment
 from myalignment.enitity.arc_entity import ArcEntity
 from myalignment.utils import CurveDirection
+
+from core.sections import Sections
 
 
 @dataclass(frozen=True)
@@ -35,7 +38,12 @@ class Route:
     wgs_coords: list[tuple[float, float]]   # (경도, 위도)
     ground_elevs: list[float]
     design_elevs: list[float]
-    min_cover_violation: float = 0.0
+    sections: Sections
+    crossings: list[tuple[float, str]] = field(default_factory=list)   # (측점, 단가 이름)
+
+    def section_kind_at(self, station: float) -> int:
+        i = np.searchsorted(self.stations, station, side="right") - 1
+        return int(self.sections.kind[min(max(i, 0), len(self.sections.kind) - 1)])
 
     @property
     def curves(self) -> list[Curve]:

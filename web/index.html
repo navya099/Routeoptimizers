@@ -103,6 +103,15 @@ function esc(text){
     return div.innerHTML;
 }
 
+function costSummary(a){
+    if(a.공사비 == null) return '- <br>';
+    const eok = v => Math.round(v / 100).toLocaleString() + ' 억원';   // 백만원 → 억원
+    const items = Object.entries(a.사업비내역).filter(([, v]) => v > 0).sort((x, y) => y[1] - x[1])
+        .map(([k, v]) => `${k} ${eok(v)}`).join('<br>');
+    const warnings = Object.entries(a.조건위반).map(([k, v]) => `⚠ ${k}: ${Math.round(v)} m<br>`).join('');
+    return `${eok(a.공사비)}<br><details><summary>내역</summary>${items}</details>${warnings}`;
+}
+
 function gisSummary(gis){
     if(!gis) return '';
     return `횡단: ${gis.crossings.length} <br>
@@ -174,7 +183,7 @@ document.getElementById('computeBtn').addEventListener('click', async function()
             .bindPopup(`
                 ID: ${a.ID} <br>
                 Length: ${a.노선연장 == null ? "-" : (a.노선연장 / 1000).toFixed(2)} km<br>
-                Cost: ${a.공사비} <br>
+                Cost: ${costSummary(a)}
                 ${gisSummary(a.gis)}
                 <button onclick='showProfileByIndex(${idx})'>View Profile</button>
             `);

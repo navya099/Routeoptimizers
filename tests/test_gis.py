@@ -8,9 +8,11 @@ import pyproj
 import pytest
 from osmium.osm import mutable as m
 
+from core.costs import load_costs
 from core.route_builder import RouteBuilder
 from gis import osm
 from gis.crossings import _merge, analyze_route
+from gis.site import SiteMap
 
 X0, Y0 = 200000, 550000      # 노선 시점. 동쪽으로 10km 직선
 TO_WGS = pyproj.Transformer.from_crs(5186, 4326, always_xy=True).transform
@@ -155,6 +157,19 @@ def test_cache_is_reused(pbf, tmp_path, monkeypatch):
     assert {k: len(v) for k, v in first.items()} == {k: len(v) for k, v in again.items()}
 
 
+def test_wider_cache_is_reused(pbf, tmp_path, monkeypatch):
+    lon, lat = TO_WGS(X0 + 1000, Y0)
+    osm.load_layers(pbf, (lon - 0.2, lat - 0.2, lon + 0.2, lat + 0.2), tmp_path)
+    with monkeypatch.context() as m_:
+        m_.setattr(osm, "_extract", lambda *a: pytest.fail("캐시를 쓰지 않음"))
+        assert len(osm.load_layers(pbf, (lon, lat, lon + 0.01, lat + 0.01), tmp_path)[osm.WATER]) == 3
+    # 벗어나는 범위는 새로 추출
+    calls = []
+    monkeypatch.setattr(osm, "_extract", lambda *a: calls.append(a) or {})
+    osm.load_layers(pbf, (lon, lat, lon + 0.5, lat + 0.01), tmp_path)
+    assert len(calls) == 1
+
+
 def test_missing_pbf(tmp_path):
     with pytest.raises(FileNotFoundError):
         osm.load_layers(tmp_path / "x.pbf", (127, 37, 128, 38))
@@ -163,3 +178,53 @@ def test_missing_pbf(tmp_path):
 def test_merge_keeps_different_names_apart():
     spans = [(0, 0, "primary", "a"), (10, 10, "primary", "b"), (20, 20, "primary", "a")]
     assert _merge(spans, 60, same_name=True) == [(0, 20, "primary", "a"), (10, 10, "primary", "b")]
+
+
+class TestSiteMap:
+    @pytest.fixture
+    def samples(self, layers):
+        site = SiteMap(layers, (X0 - 500, Y0 - 1000, X0 + 9900, Y0 + 1000))
+        xy = [(X0 + x, Y0 + 5) for x in range(0, 10001, 50)]
+        return site, site.sample(xy, assumed_coverage=0.2), xy
+
+    @staticmethod
+    def where(values):
+        i = np.flatnonzero(values)
+        return i.min() * 50, (i.max() + 1) * 50
+
+    def test_water(self, samples):
+        _, s, _ = samples
+        lo, hi = self.where(s.water)
+        assert abs(lo - 1000) <= 50 and abs(hi - 1300) <= 50
+        assert s.bank.max() == pytest.approx(150, abs=15)   # 폭 300m 의 절반
+
+    def test_buildings_and_sparse_builtup(self, samples):
+        _, s, _ = samples
+        # 4000~4020 건물은 중심선 북쪽 5~25m
+        assert s.building[80].sum() > 0 and s.building[80][:4].sum() == 0
+        # 건물이 입력되지 않은 아파트단지는 가정 건폐율
+        assert s.building[165] == pytest.approx(np.full(9, 0.2))
+
+    def test_restricted_includes_outside(self, samples):
+        _, s, _ = samples
+        assert s.restricted[182] == 1 and s.restricted[188] == 0    # 보호구역과 그 안의 구멍
+        assert s.restricted[-1] == 1                                # 지도 범위 밖
+
+    def test_road_ignores_underground(self, samples):
+        _, s, _ = samples
+        assert s.road[59:62].max() > 0 and s.road[70] == 0
+
+    def test_crossings(self, samples):
+        site, _, xy = samples
+        got = sorted((round(sta), cls) for sta, cls in site.crossings(xy))
+        # 수면이 있는 한강 중심선은 제외
+        assert got == [(2000, "waterway"), (3015, "motorway"), (3400, "trunk"), (6000, "rail")]
+
+    def test_every_crossing_class_has_a_price(self):
+        prices = vars(load_costs().crossing)
+        assert set(osm.ROAD_CLASSES) | {"rail", "waterway"} <= set(prices)
+
+
+def test_site_map_without_objects():
+    s = SiteMap(osm.OsmLayers(), (0, 0, 1000, 1000)).sample([(100, 500), (200, 500)], 0.2)
+    assert not s.water.any() and s.building.sum() == 0 and s.restricted.sum() == 0

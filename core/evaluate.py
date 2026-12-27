@@ -1,9 +1,21 @@
 # core/evaluate.py
-import math
-from dataclasses import dataclass
+"""
+총사업비 평가.
 
-from core.construction_cost_calculator import ConstructionCostCalculator
+적합도 = 100 x 기준 사업비 / (총사업비 + 벌점).
+기준은 시점과 종점을 잇는 직선 토공 노선이라 세대가 바뀌어도 점수를 비교할 수 있다.
+"""
+import math
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from core.costs import load_costs
 from core.route import Route
+from core.sections import (
+    BRIDGE, BRIDGE_HALF_WIDTH, EARTH, TUNNEL,
+    building_cost, earthwork_cost, earthwork_half_width, runs,
+)
 
 HARD_PENALTY = -1e6
 
@@ -11,42 +23,28 @@ HARD_PENALTY = -1e6
 @dataclass(frozen=True)
 class Evaluation:
     fitness: float
-    score: float
-    cost: float | None
+    cost: float | None = None                                 # 총사업비 (백만원)
+    breakdown: dict[str, float] = field(default_factory=dict)  # 항목별 사업비
+    violations: dict[str, float] = field(default_factory=dict)  # 조건 위반 연장 (m)
     constraints_ok: bool = True
 
 
 class Evaluator:
-    def __init__(self, min_radius=600, max_grade=0.035,
-                 quality_weight=0.7, cost_weight=0.3,
-                 cost_log_scale=10.0):
+    def __init__(self, min_radius=600, max_grade=0.035, costs=None):
         self.min_radius = min_radius
         self.max_grade = max_grade
-        self.quality_weight = quality_weight
-        self.cost_weight = cost_weight
-        self.cost_log_scale = cost_log_scale
+        self.costs = costs or load_costs()
 
     def evaluate(self, route: Route | None) -> Evaluation:
         """route 가 None 이면 곡선을 배치할 수 없는 후보."""
         if route is None or self._violates_limits(route):
-            return Evaluation(HARD_PENALTY, HARD_PENALTY, None, constraints_ok=False)
+            return Evaluation(HARD_PENALTY, constraints_ok=False)
 
-        alignment = route.alignment
-        total_km = alignment.length * 0.001
-        bridge_km = alignment.total_bridge_length * 0.001
-        tunnel_km = alignment.total_tunnel_length * 0.001
-        earth_km = max(total_km - bridge_km - tunnel_km, 0.0)
-        cost = ConstructionCostCalculator().calculate_total(
-            earth_km, bridge_km, tunnel_km, total_km
-        )
-
-        score = 0.4 * self._evaluate_plan(route) + 0.6 * self._evaluate_profile(route)
-
-        # min_cover 위반 소프트 감점
-        if route.min_cover_violation > 0:
-            score *= max(0.0, 1.0 - route.min_cover_violation / 200.0)
-
-        return Evaluation(self._evaluate_total_fitness(score, cost), score, cost)
+        breakdown = self._breakdown(route)
+        cost = sum(breakdown.values())
+        penalty, violations = self._violations(route)
+        fitness = 100.0 * self._baseline(route) / (cost + penalty)
+        return Evaluation(float(fitness), float(cost), breakdown, violations)
 
     def _violates_limits(self, route: Route) -> bool:
         # 곡선이 없는 직선 노선은 위반이 아니다
@@ -54,29 +52,56 @@ class Evaluator:
             return True
         return route.alignment.max_abs_grade > self.max_grade + 1e-6
 
-    def _evaluate_plan(self, route: Route) -> float:
-        if not route.radii:
-            return 100.0   # 직선은 평면 선형으로는 최상
-        ratio = min(route.radii) / self.min_radius
-        if ratio >= 1.5:
-            return 100.0
-        return 70.0 + 30.0 * (ratio - 1.0) / 0.5
+    def _track_per_km(self) -> float:
+        p = self.costs.per_km
+        return p.rail + p.electric + p.signal + p.communication
 
-    def _evaluate_profile(self, route: Route) -> float:
-        ratio = min(route.alignment.max_abs_grade / self.max_grade, 1.0)
-        if ratio <= 0.8:
-            return 100.0
-        return 100.0 - 40.0 * (ratio - 0.8) / 0.2
+    def _baseline(self, route: Route) -> float:
+        km = math.dist(route.tm_coords[0], route.tm_coords[-1]) / 1000
+        station = self.costs.per_station
+        return km * (self.costs.per_km.earthwork + self._track_per_km()) + station.cost * station.count
 
-    def _evaluate_total_fitness(self, score, cost) -> float:
-        if score <= 0:
-            return HARD_PENALTY
-        if cost is None or cost <= 0:
-            return float(score)
-        score_norm = score / 100.0
-        cost_norm = min(math.log10(cost + 1.0) / self.cost_log_scale, 1.0)
-        fitness = (
-            self.quality_weight * score_norm
-            + self.cost_weight * (1.0 - cost_norm)
-        )
-        return float(fitness * 100.0)
+    def _breakdown(self, route: Route) -> dict[str, float]:
+        c, s = self.costs, route.sections
+        earth, bridge, tunnel = (s.kind == k for k in (EARTH, BRIDGE, TUNNEL))
+
+        half_width = np.where(earth, earthwork_half_width(s.height, c), BRIDGE_HALF_WIDTH)
+        compensation = building_cost(s.length, half_width, s.site, c)
+        # 터널은 얕은 구간만 일부 보상
+        shallow = -s.height < c.building.shallow_tunnel_depth
+        compensation[tunnel] *= np.where(shallow[tunnel], c.building.shallow_tunnel_ratio, 0.0)
+
+        return {k: float(v) for k, v in {
+            "토공": earthwork_cost(s.length, s.height, c)[earth].sum(),
+            "교량": s.length[bridge].sum() * c.per_km.bridge / 1000,
+            "터널": s.length[tunnel].sum() * c.per_km.tunnel / 1000,
+            "궤도/시스템": route.alignment.length * self._track_per_km() / 1000,
+            "정거장": c.per_station.cost * c.per_station.count,
+            "건물보상": compensation.sum(),
+            "입체교차": sum(
+                getattr(c.crossing, cls) for sta, cls in route.crossings
+                if route.section_kind_at(sta) == EARTH),
+            "도로이설": (s.length * s.site.road)[earth].sum() * c.road.relocation_per_m,
+        }.items()}
+
+    def _violations(self, route: Route) -> tuple[float, dict[str, float]]:
+        c, s = self.costs.constraint, route.sections
+        required = np.where(s.kind == TUNNEL, c.water_cover, c.water_clearance)
+        actual = np.where(s.kind == TUNNEL, -s.height, s.height)
+        shortage = np.where(s.site.water, np.maximum(required - actual, 0.0), 0.0)
+        restricted = s.length * s.site.restricted * (s.kind != TUNNEL)
+
+        along = sum(
+            max(0.0, s.length[i:j].sum()
+                - max(c.free_water_length, c.max_skew_ratio * 2 * s.site.bank[i:j].max()))
+            for on, i, j in runs(s.site.water & (s.kind == BRIDGE)) if on)
+
+        penalty = ((shortage * s.length).sum() * c.water_penalty
+                   + restricted.sum() * c.restricted_penalty
+                   + along * c.along_river_penalty)
+        violations = {
+            "하천 여유고 부족": float(s.length[shortage > 0].sum()),
+            "하천 종단 통과": float(along),
+            "보호구역/범위 밖 지상 통과": float(restricted.sum()),
+        }
+        return float(penalty), {k: v for k, v in violations.items() if v > 0}

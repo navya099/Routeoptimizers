@@ -78,8 +78,9 @@ class TestProfileCreator(unittest.TestCase):
 
         # 경사는 지켜짐 → constraints_ok=True
         self.assertTrue(ok)
-        # min_cover 위반량 > 0 (soft 지표)
-        self.assertGreater(p.min_cover_violation, 0.0)
+        # 경사를 지키느라 min_cover 는 못 지킨 곳이 있다
+        ground = np.interp([s for s, _ in p.profile], *zip(*gl))
+        self.assertTrue(any(e < g + 5 for (_, e), g in zip(p.profile, ground)))
 
 
 if __name__ == "__main__":

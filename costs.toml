@@ -1,0 +1,48 @@
+# 사업비 단가. 단위: 백만원
+# [임시] 표시는 근거 자료가 아니라 자릿수만 맞춘 가정값이다. 실제 단가로 바꿔 쓴다.
+
+[per_km]                # km 당
+earthwork = 8620
+bridge = 24574
+tunnel = 15784
+rail = 978
+electric = 461
+signal = 601
+communication = 466
+
+[per_station]           # 정거장 개소당
+cost = 63973
+count = 3
+
+[earthwork]             # 기준 높이를 넘는 깎기/쌓기의 추가 비용
+free_height = 10.0      # [임시] 이 높이(m)까지는 per_km.earthwork 에 포함된 것으로 본다
+base_width = 11.0       # [임시] 노반 폭 (m)
+side_slope = 1.5        # 비탈면 1:n
+per_m3 = 0.01           # [임시] m3 당
+
+[building]              # 지상 구간에 저촉되는 건물 보상
+per_m2 = 10.0           # [임시] 건축면적 m2 당 (토지, 영업보상 포함)
+assumed_coverage = 0.2  # [임시] 건물이 입력되지 않은 시가지에 가정하는 건폐율
+shallow_tunnel_depth = 20.0   # [임시] 이보다 얕은 터널은 일부 보상
+shallow_tunnel_ratio = 0.3    # [임시]
+
+[crossing]              # 토공 구간의 입체교차 시설 개소당 [임시]
+motorway = 5000
+trunk = 4000
+primary = 3000
+secondary = 2000
+tertiary = 1000
+rail = 5000             # 철도 전체 (subway, light_rail 포함)
+waterway = 500          # 수면이 입력되지 않은 소하천 (암거)
+
+[road]
+relocation_per_m = 5.0  # [임시] 토공이 기존 도로 위에 놓이는 길이 m 당 이설비
+
+[constraint]            # 지켜야 할 조건. 위반은 비용이 아니라 벌점으로 더한다
+water_clearance = 5.0   # [임시] 교량 계획고 - 수면 최소 높이 (m)
+water_cover = 20.0      # [임시] 하저터널 최소 깊이 (m)
+water_penalty = 1.0     # 부족 높이 1m, 길이 1m 당
+max_skew_ratio = 1.5    # [임시] 하천 횡단 길이 / 하천 폭 의 한도. 넘으면 하천을 따라가는 것으로 본다
+free_water_length = 200.0     # [임시] 이 길이까지는 비스듬해도 허용 (m)
+along_river_penalty = 100.0   # 한도를 넘는 교량 1m 당
+restricted_penalty = 100.0    # 보호구역/군사시설 지상 통과, 분석 범위 이탈 1m 당

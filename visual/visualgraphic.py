@@ -46,7 +46,8 @@ def visualize_routes_with_button(alignments, start, end, top_n=5, map_file="map.
         popup_html = f"""
         ID: {alignment.get('ID')} <br>
         Length: {_fmt_km(alignment.get('노선연장'))} km<br>
-        Cost: {_fmt(alignment.get('공사비'), '.1f')} <br>
+        Cost: {_fmt_eok(alignment.get('공사비'))} <br>
+        {_violation_summary(alignment.get('조건위반'))}
         Bridge Count: {alignment.get('교량갯수', 0)}<br>
         Tunnel Count: {alignment.get('터널갯수', 0)}<br>
         {_gis_summary(alignment.get('gis'))}
@@ -137,6 +138,15 @@ def visualize_routes_with_button(alignments, start, end, top_n=5, map_file="map.
 
     m.save(map_file)
     logger.info("지도 시각화 파일(%s) 생성", map_file)
+
+
+def _fmt_eok(cost) -> str:
+    """백만원 → 억원."""
+    return "-" if cost is None else f"{cost / 100:,.0f} 억원"
+
+
+def _violation_summary(violations) -> str:
+    return "".join(f"⚠ {k}: {v:.0f} m<br>" for k, v in (violations or {}).items())
 
 
 def _gis_summary(gis) -> str:

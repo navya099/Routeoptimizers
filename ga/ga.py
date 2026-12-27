@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 
 class GeneticAlgorithm:
     def __init__(self, start, end, n_candidates=30, n_generations=20, chain=40,
-                 elite_ratio=0.2, mutation_rate=0.3, dem=None,
+                 elite_ratio=0.2, mutation_rate=0.3, dem=None, site=None,
                  mutation_distance=500.0, tournament_size=3):
         self.start = start
         self.end = end
@@ -27,7 +27,7 @@ class GeneticAlgorithm:
         self.mutation_distance = mutation_distance   # IP 최대 이동량 (m)
         self.tournament_size = tournament_size
 
-        self.builder = RouteBuilder(dem, chain)
+        self.builder = RouteBuilder(dem, chain, site)
         self.evl = Evaluator()
         self.ac = PlanCreator()
         self.population: list[Candidate] = []

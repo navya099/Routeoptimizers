@@ -3,15 +3,15 @@
 import logging
 import math
 
-import numpy as np
 from myalignment.alignment import Alignment
 from myalignment.exception.alignment_error import AlignmentError
 from myalignment.profile import Profile, ProfileType
 
+from core.costs import load_costs
 from core.curveadjuster import adjust_radii
 from core.profilecreator import ProfileCreator
 from core.route import Route
-from core.structure_generator import detect_structures
+from core.sections import SiteSamples, build_sections, to_structures
 from xref.srtm30 import SrtmDEM30
 from xref.utils.coordinate_utils import convert_coordinates
 
@@ -21,10 +21,16 @@ MIN_VIP_DISTANCE = 1000
 
 
 class RouteBuilder:
-    def __init__(self, dem=None, chain: float = 25):
+    def __init__(self, dem=None, chain: float = 25, site=None, costs=None):
+        """
+        Args:
+            site: gis.site.SiteMap. None 이면 지형만 고려한다.
+        """
         # get_elevations(coords) 를 가진 객체면 무엇이든 주입 가능
         self.dem = dem if dem is not None else SrtmDEM30()
         self.chain = chain
+        self.site = site
+        self.costs = costs or load_costs()
 
     def build(self, ip_coords, radii) -> Route | None:
         """
@@ -49,6 +55,13 @@ class RouteBuilder:
             num_points=max(1, int(stations[-1] / MIN_VIP_DISTANCE)),
             min_distance=MIN_VIP_DISTANCE, chain=self.chain,
         )
+        if self.site is None:
+            samples, crossings = SiteSamples.empty(len(stations) - 1), []
+        else:
+            samples = self.site.sample(tm_coords, self.costs.building.assumed_coverage)
+            crossings = self.site.crossings(tm_coords)
+        sections = build_sections(stations, pc.els, ground, samples, self.costs)
+
         alignment = Alignment(
             name=alignment.name,
             entities=alignment.entities,
@@ -56,13 +69,13 @@ class RouteBuilder:
                 Profile.from_points(pc.gl, name="EG", profile_type=ProfileType.EG),
                 Profile.from_pvis(pc.profile, name="FG", profile_type=ProfileType.FG),
             ),
-            structures=detect_structures(stations, np.subtract(pc.els, ground)),
+            structures=to_structures(stations, sections.kind),
         )
         return Route(
             alignment=alignment, stations=stations,
             tm_coords=tm_coords, wgs_coords=wgs_coords,
             ground_elevs=ground, design_elevs=pc.els,
-            min_cover_violation=pc.min_cover_violation,
+            sections=sections, crossings=crossings,
         )
 
     @staticmethod

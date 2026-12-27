@@ -12,13 +12,11 @@ class ProfileCreator:
         self.profile = None
         self.els = []
         self.constraints_ok = True
-        self.min_cover_violation = 0.0
 
     def generate_longitudinal(self, num_points=100, min_distance=600, chain=40) -> bool:
         self.generate_random_profile(num_points, min_distance, chain)
         self.constraints_ok = self.check_and_adjust_elevation()
         self.generate_station_elv()
-        self.min_cover_violation = self._compute_min_cover_violation()
         return self.constraints_ok
 
     def generate_random_profile(self, num_points, min_distance, chain=40):
@@ -80,17 +78,6 @@ class ProfileCreator:
             if ds > 0 and abs((h1 - h0) / ds) > self.max_grade + tol:
                 return False
         return True
-
-    def _compute_min_cover_violation(self) -> float:
-        if not self.profile:
-            return 0.0
-        gl_stations = np.array([s for s, _ in self.gl], dtype=float)
-        gl_elevs = np.array([e for _, e in self.gl], dtype=float)
-        total = 0.0
-        for s, e in self.profile:
-            ground = float(np.interp(s, gl_stations, gl_elevs))
-            total += max(0.0, ground + self.min_cover - e)
-        return float(total)
 
     def generate_station_elv(self):
         fl_stations = [s for s, _ in self.profile]

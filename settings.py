@@ -21,9 +21,15 @@ def dem_dir() -> Path:
 
 
 def osm_pbf() -> Path | None:
-    """OSM pbf 파일. 지정하지 않으면 횡단/저촉 분석을 생략한다."""
+    """OSM pbf 파일. 지정하지 않으면 현장 조건 없이 지형만으로 평가한다."""
     value = os.environ.get("ROUTEOPT_OSM_PBF")
     return Path(value) if value else None
+
+
+def costs_file() -> Path:
+    """사업비 단가표."""
+    value = os.environ.get("ROUTEOPT_COSTS")
+    return Path(value) if value else Path(__file__).parent / "costs.toml"
 
 
 def bve_info_dir() -> Path:

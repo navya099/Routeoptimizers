@@ -40,6 +40,10 @@ BUILTUP_CLASSES = ("residential", "commercial", "industrial", "retail")
 _KEYS = ("natural", "waterway", "highway", "railway", "building", "landuse", "boundary", "leisure")
 
 
+class OsmUnavailableError(FileNotFoundError):
+    """지정한 pbf 파일이 없다."""
+
+
 def classify_line(tags) -> tuple[str, str] | None:
     """선형 객체 → (레이어, 등급)."""
     highway = tags.get("highway", "").removesuffix("_link")
@@ -107,7 +111,7 @@ def load_layers(pbf: Path, bounds, cache_dir: Path | None = None) -> OsmLayers:
     """
     pbf = Path(pbf)
     if not pbf.is_file():
-        raise FileNotFoundError(f"OSM pbf 파일이 없습니다: {pbf}")
+        raise OsmUnavailableError(f"OSM pbf 파일이 없습니다: {pbf}")
     cache_dir = cache_dir or Path(tempfile.gettempdir()) / "routeoptimizer" / "osm_cache"
     stat = pbf.stat()
     return _load_cached(
@@ -126,9 +130,9 @@ def _snap(bounds) -> tuple[float, float, float, float]:
 
 @lru_cache(maxsize=2)
 def _load_cached(pbf: Path, size: int, mtime: int, bounds, cache_dir: Path) -> OsmLayers:
-    box = "_".join(f"{v:.1f}" for v in bounds)
-    cache = cache_dir / f"{pbf.stem}_{size}_{mtime}_{box}_v{CACHE_VERSION}.pkl"
-    if cache.is_file():
+    prefix = f"{pbf.stem}_{size}_{mtime}_v{CACHE_VERSION}_"
+    cache = _find_cache(cache_dir, prefix, bounds)
+    if cache is not None:
         try:
             with open(cache, "rb") as f:
                 return _decode(pickle.load(f))
@@ -137,12 +141,26 @@ def _load_cached(pbf: Path, size: int, mtime: int, bounds, cache_dir: Path) -> O
 
     logger.info("OSM 추출 중 (처음 한 번만 오래 걸립니다): %s %s", pbf.name, bounds)
     raw = _extract(pbf, bounds)
+    cache = cache_dir / f"{prefix}{'_'.join(f'{v:.1f}' for v in bounds)}.pkl"
     cache_dir.mkdir(parents=True, exist_ok=True)
     tmp = cache.with_suffix(f".{os.getpid()}.tmp")
     with open(tmp, "wb") as f:
         pickle.dump(raw, f)
     os.replace(tmp, cache)
     return _decode(raw)
+
+
+def _find_cache(cache_dir: Path, prefix: str, bounds) -> Path | None:
+    """bounds 를 포함하는 캐시 중 가장 작은 것."""
+    if not cache_dir.is_dir():
+        return None
+    found = []
+    for path in cache_dir.iterdir():
+        if path.name.startswith(prefix) and path.suffix == ".pkl":
+            w, s, e, n = map(float, path.stem[len(prefix):].split("_"))
+            if w <= bounds[0] and s <= bounds[1] and e >= bounds[2] and n >= bounds[3]:
+                found.append((path.stat().st_size, path))
+    return min(found)[1] if found else None
 
 
 def _extract(pbf: Path, bounds) -> dict[str, list[tuple]]:

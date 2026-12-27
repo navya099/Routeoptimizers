@@ -2,19 +2,20 @@
 import tempfile
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
 
 from shapely import LineString
 
 from ga.candidate import Candidate
-from local.localentry import attach_gis, compute, ProcessResult
+from gis.osm import OsmUnavailableError
+from local.localentry import ProcessResult, compute, load_site
 
 
 class TestCompute(unittest.TestCase):
+    @patch("local.localentry.load_site", return_value=None)
     @patch("local.localentry.run_process")
     @patch("local.localentry.format_top10")
-    def test_compute_returns_process_result(self, mock_format, mock_run):
+    def test_compute_returns_process_result(self, mock_format, mock_run, _):
         """compute 가 ProcessResult 반환, 파일 I/O 없음."""
         raw = [Candidate(LineString(), [])]
         mock_run.return_value = raw
@@ -32,19 +33,16 @@ class TestCompute(unittest.TestCase):
         mock_format.assert_called_once()
 
 
-class TestAttachGis(unittest.TestCase):
-    def test_skipped_without_pbf(self):
-        top = [{"gis": None}]
+class TestLoadSite(unittest.TestCase):
+    def test_without_pbf(self):
         with patch("local.localentry.settings.osm_pbf", return_value=None):
-            attach_gis(top, ["route"])
-        self.assertIsNone(top[0]["gis"])
+            self.assertIsNone(load_site((37.5, 127.0), (37.6, 127.1)))
 
-    def test_missing_file_keeps_result(self):
-        top = [{"gis": None}]
-        route = SimpleNamespace(wgs_coords=[(127.0, 37.0), (127.1, 37.1)])
+    def test_missing_pbf_is_an_error(self):
+        """지정한 파일이 없으면 조용히 지형만으로 평가하지 않는다."""
         with patch("local.localentry.settings.osm_pbf", return_value=Path("none.pbf")):
-            attach_gis(top, [route])
-        self.assertIsNone(top[0]["gis"])
+            with self.assertRaises(OsmUnavailableError):
+                load_site((37.5, 127.0), (37.6, 127.1))
 
 
 class TestOutputs(unittest.TestCase):

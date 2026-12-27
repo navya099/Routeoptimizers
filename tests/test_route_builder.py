@@ -4,8 +4,9 @@ import math
 import numpy as np
 import pytest
 
+from core.costs import load_costs
 from core.route_builder import RouteBuilder, drop_straight_ips, sample_stations
-from core.structure_generator import detect_structures
+from core.sections import SiteSamples, build_sections, to_structures
 from tests.fakes import FakeDem
 
 IPS = [(200000, 550000), (205000, 550000), (210000, 552000), (216000, 552000)]
@@ -73,10 +74,12 @@ def test_sample_stations_no_duplicate_end():
     assert sample_stations(30, 50) == [0, 30]
 
 
-def test_detect_structures():
-    stations = [i * 50 for i in range(40)]
-    dz = [0] * 5 + [20] * 8 + [0] * 3 + [-50] * 7 + [0] * 2 + [-20] * 8 + [15] * 5 + [0] * 2
-    found = detect_structures(stations, dz)
-    # -20m 구간은 깊이 부족, 15m 구간은 길이 부족
-    assert [(s.name, s.start_station, s.end_station) for s in found] == [
-        ("Bridge_1", 250, 600), ("Tunnel_1", 800, 1100)]
+def test_short_structures_are_dropped():
+    """20m 쌓기: 400m 는 교량, 100m 는 토공."""
+    stations = np.arange(0, 2001, 50)
+    dz = np.zeros(41)
+    dz[5:13] = 20
+    dz[20:22] = 20
+    sections = build_sections(stations, dz, np.zeros(41), SiteSamples.empty(40), load_costs())
+    found = to_structures(stations, sections.kind)
+    assert [(s.name, s.start_station, s.end_station) for s in found] == [("Bridge_1", 250, 600)]

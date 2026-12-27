@@ -21,8 +21,9 @@ class ValleyDem:
 
 def _candidate(ips=((200000, 550000), (205000, 550000), (210000, 552000)), radii=(4000.0,)):
     route = RouteBuilder(ValleyDem(), 50).build(ips, radii)
-    evaluation = Evaluation(75.5, 80.0, 1234.567) if route else Evaluation(
-        HARD_PENALTY, HARD_PENALTY, None, False)
+    evaluation = Evaluation(
+        75.5, 1234.567, {"토공": 1234.567}, {"하천 여유고 부족": 30.0}) if route else Evaluation(
+        HARD_PENALTY, constraints_ok=False)
     return Candidate(LineString(ips), [], route, evaluation)
 
 
@@ -70,7 +71,7 @@ def test_excel_report_with_gis(tmp_path):
     path = tmp_path / "r.xlsx"
     export_excel_report([plain, analyzed], str(path))
     sheets = pd.read_excel(path, sheet_name=None)
-    assert list(sheets) == ["노선", "횡단", "통과구간"]
+    assert list(sheets) == ["노선", "사업비(백만원)", "횡단", "통과구간"]
     assert sheets["횡단"].loc[0, ["ID", "이름", "측점"]].tolist() == [1, "국도", 123.4]
     assert sheets["노선"]["저촉건물"].tolist()[1] == 3
 

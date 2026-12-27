@@ -17,6 +17,10 @@ def export_excel_report(top10, save_file):
     # top10은 그대로 두고, 엑셀용 데이터만 새로 만듦
     excel_data = [{k: entry[k] for k in excel_keys} for entry in top10]
 
+    for row, entry in zip(excel_data, top10):
+        row["공사비(백만원)"] = row.pop("공사비")
+        row["조건위반"] = ", ".join(f"{k} {v:.0f}m" for k, v in entry["조건위반"].items())
+
     # OSM 분석을 했으면 요약 열과 상세 시트를 추가
     analyzed = [e for e in top10 if e.get("gis")]
     for row, entry in zip(excel_data, top10):
@@ -29,6 +33,9 @@ def export_excel_report(top10, save_file):
 
     with pd.ExcelWriter(save_file) as writer:
         pd.DataFrame(excel_data).to_excel(writer, sheet_name="노선", index=False)
+        pd.DataFrame([
+            {"ID": e["ID"], **e["사업비내역"], "총사업비": e["공사비"]} for e in top10
+        ]).to_excel(writer, sheet_name="사업비(백만원)", index=False)
         if analyzed:
             _crossing_sheet(analyzed).to_excel(writer, sheet_name="횡단", index=False)
             _encroachment_sheet(analyzed).to_excel(writer, sheet_name="통과구간", index=False)

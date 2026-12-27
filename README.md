@@ -26,7 +26,8 @@ python -m pytest       # 테스트 (DEM 파일 불필요)
 | 이름 | 용도 | Windows 기본값 |
 |---|---|---|
 | `ROUTEOPT_DEM_DIR` | SRTM 타일 폴더 | `D:\도면\DEM\stm30m` |
-| `ROUTEOPT_OSM_PBF` | OSM pbf 파일 (없으면 횡단/저촉 분석 생략) | 없음 |
+| `ROUTEOPT_OSM_PBF` | OSM pbf 파일 (없으면 지형만으로 평가) | 없음 |
+| `ROUTEOPT_COSTS` | 사업비 단가표 | 저장소의 `costs.toml` |
 | `ROUTEOPT_BVE_INFO_DIR` | `curve_info.txt` 등 중간 파일 | `C:/Temp` |
 | `ROUTEOPT_BVE_ROUTE_DIR` | BVE 루트 구문 파일 | `D:/BVE/루트/Railway/Route/연습용루트` |
 | `WEB_HOST`, `WEB_PORT`, `WEB_DEBUG`, `CORS_ORIGINS` | 웹 서버 | `127.0.0.1`, `5000`, `0`, localhost |
@@ -36,10 +37,20 @@ Windows 가 아니면 폴더 기본값은 임시 폴더 아래 `routeoptimizer/`
 ## OSM 분석
 
 [Geofabrik](https://download.geofabrik.de/asia/south-korea.html) 의 pbf 경로를 `ROUTEOPT_OSM_PBF` 에 지정하면
-상위 노선의 하천/도로/철도 횡단, 시가지/보호구역 통과 구간, 건물 저촉을 엑셀과 지도에 표시한다.
-pbf 추출은 처음 한 번만 하고 임시 폴더에 캐시한다. 아직 적합도에는 반영하지 않는다.
+하천, 도로, 철도, 건물, 보호구역을 평가에 반영하고 상위 노선의 횡단/저촉 목록을 엑셀과 지도에 표시한다.
+pbf 추출은 처음 한 번만 하고 임시 폴더에 캐시한다.
 
 지도 데이터 © OpenStreetMap contributors (ODbL).
+
+## 평가식
+
+적합도 = 100 x (시종점 직선 토공 노선의 사업비) / (총사업비 + 벌점). 클수록 좋고, 총사업비가 줄면 오른다.
+
+- 총사업비: 토공(높이 반영), 교량, 터널, 궤도/시스템, 정거장, 건물보상, 입체교차, 도로이설
+- 벌점: 하천 여유고 부족, 하천을 따라가는 교량, 보호구역/군사시설 지상 통과, 분석 범위 이탈
+- 최소 곡선반경과 최급기울기를 어기면 탈락
+
+단가와 조건은 `costs.toml` 에 있다. **`[임시]` 표시 값은 근거 자료가 없는 가정이므로 실제 단가로 바꿔야 한다.**
 
 ## 구조
 

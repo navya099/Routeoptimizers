@@ -1,0 +1,121 @@
+# core/sections.py
+"""측점 사이 구간별 현장 조건과 노선 형식(토공/교량/터널)."""
+from dataclasses import dataclass
+from itertools import groupby
+
+import numpy as np
+from myalignment.structure.bridge import Bridge
+from myalignment.structure.structurecollection import StructureCollection
+from myalignment.structure.tunnel import Tunnel
+
+EARTH, BRIDGE, TUNNEL = 0, 1, 2
+
+BRIDGE_HEIGHT = 12.0         # 이보다 높은 쌓기는 교량
+TUNNEL_DEPTH = 12.0          # 이보다 깊은 깎기는 터널 검토
+MIN_STRUCTURE_LENGTH = 125.0
+BRIDGE_HALF_WIDTH = 8.0
+CELL = 10.0                  # 횡방향 표본 간격 (m)
+OFFSETS = np.arange(-40.0, 41.0, CELL)
+
+
+@dataclass(frozen=True)
+class SiteSamples:
+    """
+    구간별 현장 조건. 첫 축의 길이는 (측점 수 - 1).
+
+    building 은 (구간, OFFSETS) 별 건물 면적 비율, 나머지는 구간별 값.
+    """
+    water: np.ndarray        # bool
+    restricted: np.ndarray   # 0~1. 보호구역, 군사시설, 분석 범위 밖
+    bank: np.ndarray         # 수면 위 구간 중심에서 가장 가까운 물가까지 거리 (m)
+    road: np.ndarray         # 0~1. 기존 도로 위
+    building: np.ndarray
+
+    @classmethod
+    def empty(cls, n: int) -> "SiteSamples":
+        return cls(np.zeros(n, bool), np.zeros(n), np.zeros(n), np.zeros(n), np.zeros((n, len(OFFSETS))))
+
+
+@dataclass(frozen=True)
+class Sections:
+    length: np.ndarray
+    height: np.ndarray       # 구간 평균 (계획고 - 지반고)
+    kind: np.ndarray         # EARTH / BRIDGE / TUNNEL
+    site: SiteSamples
+
+
+def earthwork_cost(length, height, costs) -> np.ndarray:
+    """깎기/쌓기 높이를 반영한 토공비."""
+    e = costs.earthwork
+
+    def area(h):
+        return e.base_width * h + e.side_slope * h * h
+
+    extra = np.maximum(area(np.abs(height)) - area(e.free_height), 0.0) * e.per_m3
+    return length * (costs.per_km.earthwork / 1000 + extra)
+
+
+def building_cost(length, half_width, site: SiteSamples, costs) -> np.ndarray:
+    """중심에서 half_width 안에 드는 건물의 보상비."""
+    half_width = np.broadcast_to(half_width, length.shape)[:, None]
+    left = np.clip(OFFSETS - CELL / 2, -half_width, half_width)
+    right = np.clip(OFFSETS + CELL / 2, -half_width, half_width)
+    return length * (site.building * (right - left)).sum(axis=1) * costs.building.per_m2
+
+
+def earthwork_half_width(height, costs) -> np.ndarray:
+    e = costs.earthwork
+    return e.base_width / 2 + e.side_slope * np.abs(height)
+
+
+def build_sections(stations, design, ground, site: SiteSamples, costs) -> Sections:
+    """
+    - 수면 위는 반드시 교량(또는 하저터널)
+    - 높은 쌓기는 교량
+    - 깊은 깎기는 터널이 토공+보상비보다 쌀 때 터널
+    """
+    length = np.diff(stations)
+    dz = np.subtract(design, ground)
+    height = (dz[:-1] + dz[1:]) / 2
+
+    kind = np.full(len(length), EARTH)
+    kind[height >= BRIDGE_HEIGHT] = BRIDGE
+    kind[height <= -TUNNEL_DEPTH] = TUNNEL
+    kind[site.water & (height > -costs.constraint.water_cover / 2)] = BRIDGE
+    kind[site.water & (height <= -costs.constraint.water_cover / 2)] = TUNNEL
+
+    open_cut = (earthwork_cost(length, height, costs)
+                + building_cost(length, earthwork_half_width(height, costs), site, costs))
+    for k, i, j in runs(kind):
+        if k == EARTH or site.water[i:j].any():
+            continue
+        run_length = length[i:j].sum()
+        if run_length < MIN_STRUCTURE_LENGTH:
+            kind[i:j] = EARTH
+        elif k == TUNNEL and open_cut[i:j].sum() <= run_length * costs.per_km.tunnel / 1000:
+            kind[i:j] = EARTH
+    return Sections(length, height, kind, site)
+
+
+def to_structures(stations, kind) -> StructureCollection:
+    """연속 구간을 MyAlignment 구조물로 묶는다."""
+    structures = []
+    counts = {BRIDGE: 0, TUNNEL: 0}
+    for k, i, j in runs(kind):
+        if k == EARTH:
+            continue
+        counts[k] += 1
+        cls = Bridge if k == BRIDGE else Tunnel
+        structures.append(cls.create(
+            f"{cls.__name__}_{counts[k]}", float(stations[i]), float(stations[j])))
+    return StructureCollection(tuple(structures))
+
+
+def runs(kind) -> list[tuple[int, int, int]]:
+    """같은 값이 이어지는 [(값, 시작, 끝+1)]."""
+    out, i = [], 0
+    for k, group in groupby(kind.tolist()):
+        n = len(list(group))
+        out.append((k, i, i + n))
+        i += n
+    return out

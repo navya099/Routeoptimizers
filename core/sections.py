@@ -14,6 +14,7 @@ BRIDGE_HEIGHT = 12.0         # 이보다 높은 쌓기는 교량
 TUNNEL_DEPTH = 12.0          # 이보다 깊은 깎기는 터널 검토
 MIN_STRUCTURE_LENGTH = 125.0
 BRIDGE_HALF_WIDTH = 8.0
+TOLERANCE = 0.1              # 여유고와 이격이 이만큼 모자란 것은 위반으로 보지 않는다 (m)
 CELL = 10.0                  # 횡방향 표본 간격 (m)
 OFFSETS = np.arange(-40.0, 41.0, CELL)
 
@@ -166,9 +167,10 @@ def section_shortfalls(s, costs) -> dict[str, np.ndarray]:
     c, u = costs.constraint, costs.underground
     tunnel = s.kind == TUNNEL
     room = np.where(tunnel, -s.height - c.water_cover, s.height - c.water_clearance)
-    near = np.maximum(1 - np.abs(s.existing_gap()) / u.clearance, 0.0)
+    gap = np.abs(s.existing_gap())
+    near = np.where(gap < u.clearance - TOLERANCE, 1 - gap / u.clearance, 0.0)
     return {
-        "하천 여유고 부족": np.where(s.site.water, np.maximum(-room, 0.0), 0.0),
+        "하천 여유고 부족": np.where(s.site.water & (room < -TOLERANCE), -room, 0.0),
         "기존 지하시설 저촉": np.where(s.height < -u.free_depth, near, 0.0),
         "보호구역/범위 밖 지상 통과": s.site.restricted * ~tunnel,
     }

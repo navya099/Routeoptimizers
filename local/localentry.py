@@ -19,6 +19,7 @@ from ga.candidate import Candidate
 from gis.crossings import analyze_route
 from gis.site import SiteMap
 from out.excel_report import export_excel_report
+from out.comparison_report import export_comparison_report
 from out.out_ga import feasible_top, format_top10
 from visual.visualgraphic import visualize_routes_with_button
 from xref.srtm30 import SrtmDEM30
@@ -104,6 +105,8 @@ def run_main_process(start, end, n_candidates, n_generations, top_n, chain,
     export_visualization(
         result.top, start, end, top_n, output_dir / "candidate_routes.html"
     )
+    if result.top:
+        export_comparison_report(result.top, start, end, output_dir / "comparison_report.html")
     run_bve(result.raw)
 
     return result.top

@@ -45,7 +45,7 @@ def visualize_routes_with_button(alignments, start, end, top_n=5, map_file="map.
         ground_json = json.dumps(alignment.get("grounds"))
 
         popup_html = f"""
-        ID: {alignment.get('ID')} <br>
+        <b>대안 {alignment.get('ID')}</b> {alignment.get('판정', '')}<br>
         Length: {_fmt_km(alignment.get('노선연장'))} km<br>
         Cost: {_fmt_eok(alignment.get('공사비'))} <br>
         {_violation_summary(alignment.get('조건위반'))}
@@ -55,7 +55,7 @@ def visualize_routes_with_button(alignments, start, end, top_n=5, map_file="map.
         <button onclick='showProfile({plan_json}, {ground_json})'>View Profile</button>
         """
 
-        route_group = folium.FeatureGroup(name=f"노선 {alignment.get('ID')}")
+        route_group = folium.FeatureGroup(name=f"대안 {alignment.get('ID')} {alignment.get('판정', '')}")
 
         coords = alignment.get("coords", [])
         stations = alignment.get("station_list", [])

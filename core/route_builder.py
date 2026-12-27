@@ -34,6 +34,7 @@ class RouteBuilder:
         self.chain = chain
         self.site = site
         self.costs = costs or load_costs()
+        self.height_step = 2.0      # 종단 최적화의 높이 간격 (optimize_profile)
 
     def build(self, ip_coords, radii, vips=None) -> Route | None:
         """
@@ -63,7 +64,8 @@ class RouteBuilder:
 
         if vips is None:
             found = optimize_profile(stations, ground, samples, crossings, self.costs,
-                                     max_terminal_height=MAX_TERMINAL_HEIGHT)
+                                     max_terminal_height=MAX_TERMINAL_HEIGHT,
+                                     height_step=self.height_step)
             vip_stations, vip_elevs = found or (ground_vip_stations(stations[-1]), None)
             ends = (vip_elevs[0], vip_elevs[-1]) if found else (np.nan, np.nan)
         else:

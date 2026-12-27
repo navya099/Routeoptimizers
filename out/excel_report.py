@@ -4,6 +4,7 @@ def export_excel_report(top10, save_file):
     # 엑셀로 저장할 때 필요한 키만 선택
     excel_keys = [
         "ID",
+        "판정",
         "노선연장",
         "공사비",
         "교량갯수",
@@ -32,6 +33,8 @@ def export_excel_report(top10, save_file):
             row["터널위건물"] = gis["building_count_tunnel"]
 
     with pd.ExcelWriter(save_file) as writer:
+        comparison_table(top10).to_excel(writer, sheet_name="대안비교")
+        _violation_sheet(top10).to_excel(writer, sheet_name="협의·보완", index=False)
         pd.DataFrame(excel_data).to_excel(writer, sheet_name="노선", index=False)
         pd.DataFrame([
             {"ID": e["ID"], **e["사업비내역"], "총사업비": e["공사비"]} for e in top10
@@ -41,6 +44,39 @@ def export_excel_report(top10, save_file):
             _crossing_sheet(analyzed).to_excel(writer, sheet_name="횡단", index=False)
             _encroachment_sheet(analyzed).to_excel(writer, sheet_name="통과구간", index=False)
     print("Excel 저장 완료 GA!")
+
+
+def comparison_table(entries) -> pd.DataFrame:
+    """대안을 열로 놓은 비교표. 금액은 억원, 길이는 km."""
+    base = entries[0]["공사비"] if entries else None
+    columns = {}
+    for e in entries:
+        gis = e.get("gis")
+        columns[f"대안 {e['ID']}"] = {
+            "판정": e["판정"],
+            "총사업비 (억원)": round(e["공사비"] / 100),
+            **{f"  {k} (억원)": round(v / 100) for k, v in e["사업비내역"].items()},
+            "대안 1 대비 (억원)": round((e["공사비"] - base) / 100),
+            "노선연장 (km)": round(e["노선연장"] / 1000, 2),
+            "  토공 (km)": round(e["토공연장"] / 1000, 2),
+            "  교량 (km)": round(e["교량연장"] / 1000, 2),
+            "  터널 (km)": round(e["터널연장"] / 1000, 2),
+            "정거장 형식": " / ".join(s["kind"] for s in e["정거장목록"]),
+            "최소곡선반경 (m)": "-" if e["최소곡선반경"] is None else round(e["최소곡선반경"]),
+            "최급기울기 (‰)": round(abs(e["최급기울기"]), 1),
+            "시설 횡단 (개소)": len(gis["crossings"]) if gis else "-",
+            "저촉 건물 (동)": gis["building_count"] if gis else "-",
+            "협의·보완 구간 (개소)": len(e["위반구간"]),
+        }
+    return pd.DataFrame(columns)
+
+
+def _violation_sheet(entries) -> pd.DataFrame:
+    columns = {"kind": "종류", "start": "시작측점", "end": "끝측점", "length": "연장",
+               "detail": "정도", "follow_up": "조치", "lat": "위도", "lon": "경도"}
+    rows = [{"ID": e["ID"], **v} for e in entries for v in e["위반구간"]]
+    return pd.DataFrame(rows, columns=["ID", *columns]).rename(columns=columns).round(
+        {"시작측점": 0, "끝측점": 0, "연장": 0, "위도": 6, "경도": 6})
 
 
 def _stop_sheet(entries) -> pd.DataFrame:

@@ -16,17 +16,17 @@ from core.sections import (
 from core.stops import station_costs, stop_windows
 
 LEVEL_STEP = 4.0              # 계획고 간격 (m). 500m 에 한 단계가 승강장 한도인 8 permil
-HEIGHT_STEP = 2.0
-HEIGHTS = np.arange(-90.0, 61.0, HEIGHT_STEP)    # 비용을 미리 계산해 두는 (계획고 - 지반고)
+HEIGHT_RANGE = (-90.0, 60.0)  # 비용을 미리 계산해 두는 (계획고 - 지반고)
 CLIMB_PRICE = 5.0             # 비용이 같으면 오르내림이 적은 종단을 고르게 한다 (백만원/m)
 
 
 def optimize_profile(stations, ground, site, crossings, costs, max_grade=0.035,
-                     max_terminal_height=15.0) -> tuple[np.ndarray, np.ndarray] | None:
+                     max_terminal_height=15.0, height_step=2.0) -> tuple[np.ndarray, np.ndarray] | None:
     """
     Args:
         site: 구간별 SiteSamples
         crossings: [(측점, 단가 이름)]
+        height_step: 비용표의 높이 간격 (m). 작을수록 여유고와 이격을 정확히 지킨다
     Returns:
         (VIP 측점, 계획고). 조건을 만족하는 종단이 없거나 노선이 너무 짧으면 None
     """
@@ -37,7 +37,8 @@ def optimize_profile(stations, ground, site, crossings, costs, max_grade=0.035,
     vips = _vip_stations(stations[-1])
     levels = np.arange(np.floor((ground.min() - c.max_terminal_depth) / LEVEL_STEP),
                        np.ceil((ground.max() + 40.0) / LEVEL_STEP) + 1) * LEVEL_STEP
-    table = _interval_table(stations, ground, site, crossings, costs)
+    heights = np.arange(HEIGHT_RANGE[0], HEIGHT_RANGE[1] + height_step / 2, height_step)
+    table = _interval_table(stations, ground, site, crossings, costs, heights)
 
     steps = int(max_grade * np.diff(vips).max() / LEVEL_STEP + 1e-9)
     shift = np.arange(-steps, steps + 1)
@@ -64,8 +65,8 @@ def optimize_profile(stations, ground, site, crossings, costs, max_grade=0.035,
         inside = np.flatnonzero(segment == i)
         t = (middle[inside] - vips[i]) / spacing[i]
         z = levels[:, None, None] - rise[None, :, None] * (1 - t)       # 도착 높이 기준
-        row = np.rint((z - mid_ground[inside] - HEIGHTS[0]) / HEIGHT_STEP).astype(int)
-        cost = table[inside, row.clip(0, len(HEIGHTS) - 1)].sum(axis=2)
+        row = np.rint((z - mid_ground[inside] - heights[0]) / height_step).astype(int)
+        cost = table[inside, row.clip(0, len(heights) - 1)].sum(axis=2)
         cost = cost + np.abs(rise) * CLIMB_PRICE
         grade = np.abs(rise) / spacing[i]
         cost[:, grade > max_grade] = np.inf
@@ -122,7 +123,7 @@ def _terminal_ok(levels, ground, station, max_height) -> np.ndarray:
     return (levels >= ground - station.max_terminal_depth) & (levels <= ground + max_height)
 
 
-def height_table(length, ground, site, costs, heights=HEIGHTS) -> tuple[np.ndarray, np.ndarray]:
+def height_table(length, ground, site, costs, heights) -> tuple[np.ndarray, np.ndarray]:
     """
     (구간, 지반에서의 높이) 별 (사업비 + 벌점, 형식). 환기구는 길이에 비례한다고 본다.
 
@@ -145,9 +146,9 @@ def height_table(length, ground, site, costs, heights=HEIGHTS) -> tuple[np.ndarr
     return total.reshape(n, m), s.kind.reshape(n, m)
 
 
-def _interval_table(stations, ground, site, crossings, costs) -> np.ndarray:
+def _interval_table(stations, ground, site, crossings, costs, heights) -> np.ndarray:
     length = np.diff(stations)
-    table, kind = height_table(length, (ground[:-1] + ground[1:]) / 2, site, costs)
+    table, kind = height_table(length, (ground[:-1] + ground[1:]) / 2, site, costs, heights)
     for sta, name in crossings:
         i = min(int(np.searchsorted(stations, sta, side="right")) - 1, len(length) - 1)
         table[i] += (kind[i] == EARTH) * getattr(costs.crossing, name)

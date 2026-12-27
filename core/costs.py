@@ -1,5 +1,6 @@
 # core/costs.py
 """사업비 단가 (costs.toml)."""
+import copy
 import tomllib
 from functools import lru_cache
 from pathlib import Path
@@ -18,3 +19,15 @@ def _load(path: Path) -> SimpleNamespace:
     with open(path, "rb") as f:
         tables = tomllib.load(f)
     return SimpleNamespace(**{k: SimpleNamespace(**v) for k, v in tables.items()})
+
+
+def with_strict_penalties(costs, factor: float):
+    """조건 위반 벌점만 factor 배로 올린 단가."""
+    strict = copy.deepcopy(costs)
+    for table, names in ((strict.underground, ["penalty"]),
+                         (strict.station, ["grade_penalty"]),
+                         (strict.constraint, [
+                             "water_penalty", "along_river_penalty", "restricted_penalty"])):
+        for name in names:
+            setattr(table, name, getattr(table, name) * factor)
+    return strict

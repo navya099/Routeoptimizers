@@ -42,3 +42,17 @@ def group(ranked, limit: int) -> list[list]:
 def distinct(ranked) -> list:
     """노선대별 최선의 후보만, 점수 순."""
     return [g[0] for g in group(ranked, len(ranked))]
+
+
+def select_alternatives(candidates) -> list:
+    """
+    조건을 모두 지키는 대안, 이어서 위반이 있는 대안. 각각 점수 순이다.
+
+    가장 싼 무위반안보다 비싼 위반안은 고를 이유가 없으므로 뺀다.
+    """
+    ranked = sorted((c for c in candidates if c.route is not None and c.evaluation.constraints_ok),
+                    key=lambda c: c.fitness, reverse=True)
+    clean = distinct([c for c in ranked if not c.evaluation.violations])
+    flagged = distinct([c for c in ranked if c.evaluation.violations])
+    limit = min((c.evaluation.cost for c in clean), default=float("inf"))
+    return clean + [f for f in flagged if f.evaluation.cost < limit]

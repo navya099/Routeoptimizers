@@ -71,13 +71,15 @@ class TestApiRoutes(unittest.TestCase):
             self.assertLessEqual(call["n_candidates"], 200)
 
     def test_success(self):
-        with patch("web.api_routes.compute") as mock_compute:
+        with (patch("web.api_routes.compute") as mock_compute,
+              patch("web.api_routes.render_comparison_report", return_value="<html>")):
             mock_compute.return_value.top = [{"ID": 0, "fitness": 75.0}]
             r = self.client.post("/api/compute", json={
                 "start": [37.5, 127.0], "end": [37.6, 127.1],
             })
             self.assertEqual(r.status_code, 200)
             self.assertEqual(r.get_json()["result"], [{"ID": 0, "fitness": 75.0}])
+            self.assertEqual(r.get_json()["report"], "<html>")
 
     def test_compute_exception(self):
         with patch("web.api_routes.compute", side_effect=RuntimeError("boom")):

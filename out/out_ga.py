@@ -4,11 +4,22 @@ GA 최종 후보를 웹/엑셀/지도용 dict 로 변환.
 
 반환 dict 는 json 직렬화 가능한 원시 타입만 포함한다.
 """
+from core.costs import load_costs
+from core.evaluate import Violation, find_violations
 from core.route import Route
+from core.sections import BRIDGE, EARTH, TUNNEL
 from core.stops import Stop
 from ga.candidate import Candidate
 
 EARTHWORK = "토공"
+COMPLIANT, NEEDS_WORK = "조건 충족", "협의·보완 필요"
+FOLLOW_UP = {      # 위반 종류 → 다음 단계에서 할 일
+    "기존 지하시설 저촉": "시설 관리기관 협의, 실측 심도 확인 후 종단 조정",
+    "하천 여유고 부족": "계획홍수위 확인, 하천관리청 협의 후 종단 조정",
+    "하천 종단 통과": "하천관리청 협의 또는 횡단 위치 조정",
+    "정거장 급기울기": "정거장 위치 또는 종단 조정",
+    "보호구역/범위 밖 지상 통과": "보호구역 관할기관 협의 또는 우회",
+}
 
 
 def _summarize_structures(route: Route) -> list[dict]:
@@ -32,7 +43,7 @@ def feasible_top(population: list[Candidate], top_n: int) -> list[Candidate]:
 
 def format_top10(population: list[Candidate], top_n: int) -> list[dict]:
     """상위 top_n 개 후보를 변환."""
-    return [_format(i, c) for i, c in enumerate(feasible_top(population, top_n))]
+    return [_format(i, c) for i, c in enumerate(feasible_top(population, top_n), start=1)]
 
 
 def _format_stop(route: Route, stop: Stop) -> dict:
@@ -41,15 +52,29 @@ def _format_stop(route: Route, stop: Stop) -> dict:
             "height": stop.height, "cost": round(stop.cost, 1), "lat": lat, "lon": lon}
 
 
+def _format_violation(route: Route, v: Violation) -> dict:
+    lon, lat = route.wgs_at((v.start + v.end) / 2)
+    return {"kind": v.kind, "start": float(v.start), "end": float(v.end),
+            "length": float(v.end - v.start), "detail": v.detail,
+            "follow_up": FOLLOW_UP[v.kind], "lat": lat, "lon": lon}
+
+
 def _format(index: int, cand: Candidate) -> dict:
     route, evaluation = cand.route, cand.evaluation
     alignment = route.alignment
     slopes = [grade for _, grade in route.grades]
     radii = route.radii
+    violations = find_violations(route, evaluation.stops, load_costs())
+    lengths = {k: float(route.sections.length[route.sections.kind == k].sum())
+               for k in (EARTH, BRIDGE, TUNNEL)}
     return {
-        "ID": index,
+        "ID": index,      # 대안 번호. 1 부터
+        "판정": NEEDS_WORK if evaluation.violations else COMPLIANT,
         "노선연장": float(alignment.length),
         "공사비": None if evaluation.cost is None else round(float(evaluation.cost), 1),
+        "토공연장": lengths[EARTH],
+        "교량연장": lengths[BRIDGE],
+        "터널연장": lengths[TUNNEL],
         "교량갯수": alignment.bridge_count,
         "터널갯수": alignment.tunnel_count,
         "곡선갯수": len(radii),
@@ -60,6 +85,7 @@ def _format(index: int, cand: Candidate) -> dict:
         "사업비내역": {k: round(v, 1) for k, v in evaluation.breakdown.items()},
         "정거장목록": [_format_stop(route, stop) for stop in evaluation.stops],
         "조건위반": {k: round(v, 1) for k, v in evaluation.violations.items()},   # 연장 (m)
+        "위반구간": [_format_violation(route, v) for v in violations],
         "coords": [[float(lat), float(lon)] for lon, lat in route.wgs_coords],
         "fls": [[float(s), float(e)] for s, e in route.pvis],
         "grounds": [[float(s), float(e)] for s, e in zip(route.stations, route.ground_elevs)],

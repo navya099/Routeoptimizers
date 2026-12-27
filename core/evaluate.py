@@ -8,6 +8,7 @@
 import math
 from dataclasses import dataclass, field
 
+import numpy as np
 
 from core.costs import load_costs
 from core.route import Route
@@ -28,6 +29,44 @@ class Evaluation:
     violations: dict[str, float] = field(default_factory=dict)  # 조건 위반 연장 (m)
     constraints_ok: bool = True
     stops: tuple[Stop, ...] = ()
+
+
+@dataclass(frozen=True)
+class Violation:
+    """조건을 어긴 한 구간."""
+    kind: str
+    start: float    # 측점 (m)
+    end: float
+    detail: str     # 부족한 정도
+
+
+def find_violations(route: Route, stops, costs) -> list[Violation]:
+    """조건 위반의 위치와 정도. 측점 순."""
+    s, sta = route.sections, route.stations
+    shortfalls = section_shortfalls(s, costs)
+    gap = np.abs(s.existing_gap())
+    out = []
+    for kind, amount in shortfalls.items():
+        for on, i, j in runs(amount > 0):
+            if not on:
+                continue
+            if kind == "하천 여유고 부족":
+                detail = f"최대 {amount[i:j].max():.1f} m 부족"
+            elif kind == "기존 지하시설 저촉":
+                detail = f"추정 높이차 {gap[i:j].min():.1f} m (기준 {costs.underground.clearance:.0f} m)"
+            else:
+                detail = "지상 통과"
+            out.append(Violation(kind, sta[i], sta[j], detail))
+    for i, j, excess in river_excess(s.site.water & (s.kind == BRIDGE), s.length, s.site, costs):
+        if excess > 0:
+            out.append(Violation("하천 종단 통과", sta[i], sta[j], f"한도 {excess:.0f} m 초과"))
+    half, limit = costs.station.platform_length / 2, costs.station.max_grade
+    for stop in stops:
+        if stop.excess_grade > 0:
+            out.append(Violation(
+                "정거장 급기울기", stop.station - half, stop.station + half,
+                f"{stop.name} {(limit + stop.excess_grade) * 1000:.1f}‰ (한도 {limit * 1000:.0f}‰)"))
+    return sorted(out, key=lambda v: v.start)
 
 
 def track_per_km(costs) -> float:

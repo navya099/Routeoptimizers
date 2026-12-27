@@ -62,7 +62,7 @@ def test_straight_route():
 def test_infeasible_candidates_are_excluded():
     bad = _candidate(((0, 0), (5000, 0), (5050, 50)), (5000.0,))
     assert format_top10([bad], 10) == []
-    assert [t["ID"] for t in format_top10([bad, _candidate(), _candidate()], 1)] == [0]
+    assert [t["ID"] for t in format_top10([bad, _candidate(), _candidate()], 1)] == [1]
 
 
 def test_excel_report_with_gis(tmp_path):
@@ -75,8 +75,8 @@ def test_excel_report_with_gis(tmp_path):
     path = tmp_path / "r.xlsx"
     export_excel_report([plain, analyzed], str(path))
     sheets = pd.read_excel(path, sheet_name=None)
-    assert list(sheets) == ["노선", "사업비(백만원)", "정거장", "횡단", "통과구간"]
-    assert sheets["횡단"].loc[0, ["ID", "이름", "측점"]].tolist() == [1, "국도", 123.4]
+    assert list(sheets) == ["대안비교", "협의·보완", "노선", "사업비(백만원)", "정거장", "횡단", "통과구간"]
+    assert sheets["횡단"].loc[0, ["ID", "이름", "측점"]].tolist() == [2, "국도", 123.4]
     assert sheets["노선"]["저촉건물"].tolist()[1] == 3
 
 

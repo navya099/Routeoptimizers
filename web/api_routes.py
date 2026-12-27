@@ -7,6 +7,7 @@ from flask import Blueprint, jsonify, request
 
 from local.localentry import compute
 from gis.osm import OsmUnavailableError
+from out.comparison_report import render_comparison_report
 from xref.srtm30 import DemCoverageError
 
 logger = logging.getLogger(__name__)
@@ -96,4 +97,5 @@ def compute_route():
         logger.exception("compute 실패")
         return jsonify(error="internal_error"), 500
 
-    return jsonify(result=result.top)
+    report = render_comparison_report(result.top, start, end) if result.top else None
+    return jsonify(result=result.top, report=report)

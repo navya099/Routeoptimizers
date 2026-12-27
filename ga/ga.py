@@ -1,10 +1,12 @@
 # ga/ga.py
 import logging
 import random
+from dataclasses import replace
 
 import numpy as np
 
 from core.corridor import CorridorFinder, simplify
+from core.costs import with_strict_penalties
 from core.evaluate import Evaluator, HARD_PENALTY
 from core.plan_creator import PlanCreator
 from core.route_builder import RouteBuilder, progress
@@ -15,6 +17,7 @@ from xref.utils.coordinate_utils import convert_coordinates
 
 MAX_CORRIDORS = 5
 CORRIDOR_SHARE = 0.3          # 초기 후보 가운데 회랑을 따르는 비율
+STRICT_FACTOR = 20.0          # 조건 우선 탐색에서 벌점에 곱하는 값
 CORRIDOR_RADIUS = 2000.0      # 회랑 후보의 희망 반경 (m). 이웃 곡선과 겹치면 줄어든다
 
 logger = logging.getLogger(__name__)
@@ -132,9 +135,37 @@ class GeneticAlgorithm:
             np.random.seed(seed)
 
         self.initialize_population()
+        return self._run(self.n_generations)
 
-        for gen in range(self.n_generations):
-            logger.info("Generation %d/%d", gen + 1, self.n_generations)
+    def enforce_conditions(self, n_generations: int):
+        """
+        지금 개체군에서 이어서, 조건 위반이 없는 노선을 우선해 탐색한다.
+
+        끝나면 원래 벌점으로 다시 평가한다. 위반이 없는 후보의 점수는 벌점과 무관하다.
+        """
+        usual = self.builder.costs, self.builder.height_step
+        strict = with_strict_penalties(usual[0], STRICT_FACTOR)
+        self._use(strict, 1.0)
+        # 지금 평면에 종단만 새로 맞춘 후보를 더해 시작한다
+        leaders = [c for g in group(self.population, len(self.population)) for c in g[:2]]
+        redone = [Candidate(replace(c.genes, vips=None)) for c in leaders]
+        self.population = (redone + self.population)[:self.n_candidates]
+        self._run(n_generations)
+        self._use(*usual)
+        self.population.sort(key=lambda c: c.fitness, reverse=True)
+        return self.population
+
+    def _use(self, costs, height_step) -> None:
+        """단가를 바꾸고 이미 만든 노선을 다시 평가한다."""
+        self.builder.costs = self.evl.costs = costs
+        self.builder.height_step = height_step
+        self.population = [
+            c if c.evaluation is None else replace(c, evaluation=self.evl.evaluate(c.route))
+            for c in self.population]
+
+    def _run(self, n_generations: int):
+        for gen in range(n_generations):
+            logger.info("Generation %d/%d", gen + 1, n_generations)
             for cand in self.population:
                 if cand.fitness is None:
                     self.evaluate_candidate(cand)

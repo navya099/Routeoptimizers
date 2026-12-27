@@ -9,6 +9,12 @@
     <style>
         #map { height: 600px; width: 100%; }
         #computeBtn { font-size:16px; padding:10px; background-color:#4CAF50; color:white; border:none; border-radius:4px; cursor:pointer; margin-top:10px;}
+        #reportBtn { font-size:16px; padding:10px; margin-left:8px; cursor:pointer; }
+        #summary { border-collapse:collapse; margin:12px 0; }
+        #summary th, #summary td { padding:6px 12px; border-bottom:1px solid #ddd; text-align:right; }
+        #summary th:nth-child(-n+2), #summary td:nth-child(-n+2) { text-align:left; }
+        #summary tbody tr { cursor:pointer; }
+        #summary tbody tr:hover { background:#f3f3f3; }
         #profile_canvas { width:100%; height:300px; }
     </style>
 </head>
@@ -16,6 +22,11 @@
     <h2>최적 노선 시각화</h2>
     <div id="map"></div>
     <button id="computeBtn">계산 실행</button>
+    <button id="reportBtn" hidden>대안 비교 보고서 열기</button>
+    <table id="summary" hidden>
+        <thead><tr><th>대안</th><th>판정</th><th>총사업비</th><th>연장</th><th>터널</th><th>교량</th><th>협의·보완 구간</th></tr></thead>
+        <tbody></tbody>
+    </table>
     <canvas id="profile_canvas"></canvas>
 
 <script>
@@ -152,6 +163,30 @@ function showProfileByIndex(idx){
     showProfile(a.fls, a.grounds);
 }
 
+// 대안 요약표. 행을 누르면 지도에서 그 노선을 연다
+let reportHtml = null;
+function showSummary(routes){
+    const table = document.getElementById('summary');
+    const body = table.querySelector('tbody');
+    body.replaceChildren();
+    const km = v => (v / 1000).toFixed(1) + ' km';
+    routes.forEach((a, idx) => {
+        const row = body.insertRow();
+        [`대안 ${a.ID}`, (a.위반구간.length ? '⚠ ' : '✓ ') + a.판정,
+         Math.round(a.공사비 / 100).toLocaleString() + ' 억원',
+         km(a.노선연장), km(a.터널연장), km(a.교량연장), a.위반구간.length || '-']
+            .forEach(text => { row.insertCell().textContent = text; });
+        row.addEventListener('click', () => polylines[idx].fire('click').openPopup());
+    });
+    table.hidden = !routes.length;
+}
+
+document.getElementById('reportBtn').addEventListener('click', () => {
+    const url = URL.createObjectURL(new Blob([reportHtml], {type:'text/html'}));
+    window.open(url, '_blank');
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+});
+
 // 계산 실행 버튼 클릭
 document.getElementById('computeBtn').addEventListener('click', async function(){
     if(!start || !end){
@@ -164,6 +199,8 @@ document.getElementById('computeBtn').addEventListener('click', async function()
     polylines = [];
     crossingLayer.clearLayers();
     alignmentData = [];
+    showSummary([]);
+    document.getElementById('reportBtn').hidden = true;
     if(profileChart){ profileChart.destroy(); profileChart = null; }
 
     // 서버 요청
@@ -180,6 +217,7 @@ document.getElementById('computeBtn').addEventListener('click', async function()
         const data = await response.json();
         if(!response.ok) throw new Error(data.message || data.error);
         routes = data.result;
+        reportHtml = data.report;
         if(!routes.length) throw new Error('조건에 맞는 노선을 찾지 못했습니다');
     } catch(err) {
         alert('계산 실패: ' + err.message);
@@ -194,10 +232,13 @@ document.getElementById('computeBtn').addEventListener('click', async function()
         alignmentData[idx] = a; // 전역 저장
 
         const color = colors[idx % colors.length];
-        const poly = L.polyline(a.coords, { color: color, weight:5, opacity:0.7 })
+        const poly = L.polyline(a.coords, {
+            color: color, weight:5, opacity:0.7,
+            dashArray: a.위반구간.length ? '10 8' : null     // 협의·보완이 필요한 안은 점선
+        })
             .addTo(map)
             .bindPopup(`
-                ID: ${a.ID} <br>
+                <b>대안 ${a.ID}</b> ${a.판정}<br>
                 Length: ${a.노선연장 == null ? "-" : (a.노선연장 / 1000).toFixed(2)} km<br>
                 Cost: ${costSummary(a)}
                 ${gisSummary(a.gis)}
@@ -206,6 +247,8 @@ document.getElementById('computeBtn').addEventListener('click', async function()
         poly.on('click', () => { crossingLayer.clearLayers(); showCrossings(a.gis); showStops(a.정거장목록); });
         polylines.push(poly);
     });
+    showSummary(routes);
+    document.getElementById('reportBtn').hidden = !reportHtml;
 });
 </script>
 </body>

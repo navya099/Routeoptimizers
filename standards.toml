@@ -36,6 +36,9 @@ min_break = 0.004
 slab = true
 vip_spacing = 500.0
 
+["도시철도".costs.constraint]
+viaduct_over_road = true        # 경전철, 지하철 고가 구간처럼 도로 위로 지날 수 있다
+
 
 ["일반철도"]              # 자갈도상, 여객/화물 혼용
 speed = 150

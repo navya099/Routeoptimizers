@@ -25,11 +25,21 @@ logger = logging.getLogger(__name__)
 
 CELL = 10.0
 ROAD_HALF_WIDTH = 8.0
-URBAN_WINDOW = 500.0        # 도시부 판정 범위 (m)
-URBAN_SHARE = 0.25          # 그 안의 시가지/건물 비율이 이보다 높으면 도시부
+
+# 시가지 점수 = 건폐율 / URBAN_BUILDING + 생활도로 밀도 / URBAN_STREET + 시가지 용도 비율 / URBAN_LANDUSE.
+# OSM 은 곳에 따라 건물이나 용도가 빠져 있어 셋을 더한다. 수서~광주 보고서의 도시부 구간과 전국의
+# 시내, 농촌 지점에서 재어 정했다 (농촌 0.6 이하, 읍내 2 안팎, 성남 시내 4 이상)
+URBAN_WINDOW = 500.0        # 재는 범위 (m)
+URBAN_BUILDING = 0.08
+URBAN_STREET = 8.0          # km/km2
+URBAN_LANDUSE = 0.25
+URBAN_SCORE = 1.0           # 이 이상이면 도시부 단가를 쓴다
+DENSE_SCORE = 2.0           # 이 이상이면 밀집 시가지. 지상으로 새 노선을 내기 어렵다
+MISSING_WINDOW = 200.0      # 생활도로는 빽빽한데 건물이 없는 곳(입력 누락)을 찾는 범위 (m)
+
 SPARSE_COVERAGE = 0.05      # 건폐율이 이보다 낮은 시가지는 건물이 누락된 것으로 본다
 
-_BUILDING, _ASSUMED, _WATER, _RESTRICTED, _ROAD, _URBAN = 1, 2, 4, 8, 16, 32
+_BUILDING, _ASSUMED, _WATER, _RESTRICTED, _ROAD, _URBAN, _DENSE = 1, 2, 4, 8, 16, 32, 64
 
 
 class SiteMap:
@@ -68,13 +78,41 @@ class SiteMap:
             layers, dem, (costs or load_costs()).underground, west, north, self.shape, CELL)
 
     def _mark_urban(self, transform) -> None:
-        """시가지나 건물이 밀집한 곳을 도시부로 표시한다."""
-        dense = (self.grid & _BUILDING > 0).astype(np.float32)
+        """도시부와 밀집 시가지를 표시하고, 건물이 빠진 시가지에 건폐율을 가정하게 한다."""
+        def around(values, window):
+            return uniform_filter(values, size=round(window / CELL), mode="nearest")
+
+        building = (self.grid & _BUILDING > 0).astype(np.float32)
+        street = self._street_density()
+        landuse = np.zeros(self.shape, np.float32)
         builtup = self.layers[osm.BUILTUP].geometries
         if len(builtup):
-            rasterize(builtup, out=dense, transform=transform, default_value=1)
-        share = uniform_filter(dense, size=round(URBAN_WINDOW / CELL), mode="nearest")
-        self.grid[share > URBAN_SHARE] |= _URBAN
+            rasterize(builtup, out=landuse, transform=transform, default_value=1)
+        score = (around(building, URBAN_WINDOW) / URBAN_BUILDING
+                 + around(street, URBAN_WINDOW) / URBAN_STREET
+                 + around(landuse, URBAN_WINDOW) / URBAN_LANDUSE)
+        self.grid[score >= URBAN_SCORE] |= _URBAN
+        self.grid[score >= DENSE_SCORE] |= _DENSE
+        missing = ((score >= URBAN_SCORE) & (around(street, MISSING_WINDOW) >= URBAN_STREET)
+                   & (around(building, MISSING_WINDOW) < SPARSE_COVERAGE))
+        self.grid[missing] |= _ASSUMED
+
+    def _street_density(self) -> np.ndarray:
+        """칸별 생활도로 밀도 (km/km2)."""
+        out = np.zeros(self.shape, np.float32)
+        streets = self.layers[osm.STREET]
+        lines = streets.geometries[~streets.underground] if len(streets) else []
+        if not len(lines):
+            return out
+        xy, which = shapely.get_coordinates(shapely.segmentize(lines, CELL), return_index=True)
+        same = which[1:] == which[:-1]
+        length = np.hypot(*np.diff(xy, axis=0)[same].T)
+        middle = ((xy[1:] + xy[:-1]) / 2)[same]
+        col = np.floor((middle[:, 0] - self.x0) / CELL).astype(int)
+        row = np.floor((self.y0 - middle[:, 1]) / CELL).astype(int)
+        inside = (row >= 0) & (row < self.shape[0]) & (col >= 0) & (col < self.shape[1])
+        np.add.at(out, (row[inside], col[inside]), length[inside])
+        return out / CELL ** 2 * 1000
 
     @classmethod
     def around(cls, pbf, start, end, dem, vias=()) -> "SiteMap":
@@ -118,6 +156,7 @@ class SiteMap:
             restricted=((on_line & _RESTRICTED) > 0).mean(axis=1),
             bank=self.bank[row[:, :, middle], col[:, :, middle]].max(axis=1),
             urban=((on_line & _URBAN) > 0).mean(axis=1) > 0.5,
+            dense=((on_line & _DENSE) > 0).mean(axis=1) > 0.5,
             road=((on_line & _ROAD) > 0).mean(axis=1),
             existing_low=low.min(axis=1), existing_high=high.max(axis=1),
             building=building.mean(axis=1),
@@ -148,7 +187,7 @@ class SiteMap:
         np.maximum.at(high, index, u.high[:-1][inside])
         return SiteSamples(
             water=share(_WATER) > 0.3, restricted=share(_RESTRICTED), bank=np.zeros(n),
-            urban=share(_URBAN) > 0.5, road=share(_ROAD),
+            urban=share(_URBAN) > 0.5, dense=share(_DENSE) > 0.5, road=share(_ROAD),
             building=np.repeat(np.minimum(building, 1.0)[:, None], len(OFFSETS), axis=1),
             existing_low=low, existing_high=high)
 

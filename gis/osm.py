@@ -20,13 +20,14 @@ import shapely
 
 logger = logging.getLogger(__name__)
 
-CACHE_VERSION = 4
+CACHE_VERSION = 5
 CACHE_GRID = 0.1    # 도. 캐시 범위를 이 격자에 맞춰 넓혀 시종점을 조금 옮겨도 재사용
 
 # 레이어 이름
 WATER = "water"            # 하천/호수 수면 (면)
 RIVER = "river"            # 하천 중심선
 ROAD = "road"
+STREET = "street"          # 생활도로. 시가지 판정에만 쓴다
 RAIL = "rail"
 BUILDING = "building"
 BUILTUP = "builtup"        # 주거/상업/공업 용지
@@ -34,6 +35,7 @@ STATION = "station"        # 철도역 (점)
 PROTECTED = "protected"    # 보호구역, 군사시설
 
 ROAD_CLASSES = ("motorway", "trunk", "primary", "secondary", "tertiary")
+STREET_CLASSES = ("residential", "living_street")
 RAIL_CLASSES = ("rail", "subway", "light_rail")
 RIVER_CLASSES = ("river", "stream", "canal")
 BUILTUP_CLASSES = ("residential", "commercial", "industrial", "retail")
@@ -50,6 +52,8 @@ def classify_line(tags) -> tuple[str, str] | None:
     highway = tags.get("highway", "").removesuffix("_link")
     if highway in ROAD_CLASSES:
         return ROAD, highway
+    if highway in STREET_CLASSES:
+        return STREET, highway
     if tags.get("railway") in RAIL_CLASSES:
         return RAIL, tags["railway"]
     if tags.get("waterway") in RIVER_CLASSES:

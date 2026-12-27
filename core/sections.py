@@ -9,6 +9,7 @@ from myalignment.structure.structurecollection import StructureCollection
 from myalignment.structure.tunnel import Tunnel
 
 EARTH, BRIDGE, TUNNEL = 0, 1, 2
+DENSE_SURFACE = "밀집 시가지 지상 통과"
 
 BRIDGE_HEIGHT = 12.0         # 이보다 높은 쌓기는 교량
 TUNNEL_DEPTH = 12.0          # 이보다 깊은 깎기는 터널 검토
@@ -30,6 +31,7 @@ class SiteSamples:
     restricted: np.ndarray   # 0~1. 보호구역, 군사시설, 분석 범위 밖
     bank: np.ndarray         # 수면 위 구간 중심에서 가장 가까운 물가까지 거리 (m)
     urban: np.ndarray        # bool. 도시부 단가를 적용할 구간
+    dense: np.ndarray        # bool. 지상으로 새 노선을 내기 어려운 밀집 시가지
     road: np.ndarray         # 0~1. 기존 도로 위
     building: np.ndarray
     existing_low: np.ndarray    # 기존 지하시설 추정 높이의 최저/최고. 없으면 inf, -inf
@@ -39,7 +41,7 @@ class SiteSamples:
     def empty(cls, n: int) -> "SiteSamples":
         return cls(
             water=np.zeros(n, bool), restricted=np.zeros(n), bank=np.zeros(n), road=np.zeros(n),
-            urban=np.zeros(n, bool),
+            urban=np.zeros(n, bool), dense=np.zeros(n, bool),
             building=np.zeros((n, len(OFFSETS))),
             existing_low=np.full(n, np.inf), existing_high=np.full(n, -np.inf))
 
@@ -132,6 +134,7 @@ def classify(length, height, site: SiteSamples, costs) -> np.ndarray:
 
     - 수면 위는 반드시 교량(또는 하저터널)
     - 높은 쌓기는 교량
+    - 밀집 시가지의 깊은 깎기는 덮어서 터널
     - 깊은 깎기는 보상비까지 따져 터널이 토공보다 쌀 때 터널
     """
     open_cut = (earthwork_cost(length, height, site.urban, costs)
@@ -140,7 +143,7 @@ def classify(length, height, site: SiteSamples, costs) -> np.ndarray:
               + tunnel_compensation(length, height, site, costs))
     kind = np.full(len(length), EARTH)
     kind[height >= BRIDGE_HEIGHT] = BRIDGE
-    kind[(height <= -TUNNEL_DEPTH) & (tunnel < open_cut)] = TUNNEL
+    kind[(height <= -TUNNEL_DEPTH) & ((tunnel < open_cut) | site.dense)] = TUNNEL
     under_river = height <= -costs.constraint.water_cover / 2
     kind[site.water] = np.where(under_river, TUNNEL, BRIDGE)[site.water]
     return kind
@@ -167,12 +170,15 @@ def section_shortfalls(s, costs) -> dict[str, np.ndarray]:
     c, u = costs.constraint, costs.underground
     tunnel = s.kind == TUNNEL
     room = np.where(tunnel, -s.height - c.water_cover, s.height - c.water_clearance)
+    # 도시철도 고가는 기존 도로 위로 지날 수 있다
+    over_road = bool(c.viaduct_over_road) & (s.kind == BRIDGE) & (s.site.road > 0.5)
     gap = np.abs(s.existing_gap())
     near = np.where(gap < u.clearance - TOLERANCE, 1 - gap / u.clearance, 0.0)
     return {
         "하천 여유고 부족": np.where(s.site.water & (room < -TOLERANCE), -room, 0.0),
         "기존 지하시설 저촉": np.where(s.height < -u.free_depth, near, 0.0),
         "보호구역/범위 밖 지상 통과": s.site.restricted * ~tunnel,
+        DENSE_SURFACE: (s.site.dense & ~tunnel & ~s.site.water & ~over_road).astype(float),
     }
 
 
@@ -182,6 +188,7 @@ def shortfall_prices(costs) -> dict[str, float]:
         "하천 여유고 부족": costs.constraint.water_penalty,
         "기존 지하시설 저촉": costs.underground.penalty,
         "보호구역/범위 밖 지상 통과": costs.constraint.restricted_penalty,
+        DENSE_SURFACE: costs.constraint.dense_penalty,
     }
 
 

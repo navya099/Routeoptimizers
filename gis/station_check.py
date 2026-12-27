@@ -95,7 +95,7 @@ def check_stations(start, vias, end, site, dem, costs, suggest: bool = True) -> 
         forms = _forms((x, y), site, dem, costs)
         verdict = _verdict(forms, wanted)
         check = SiteCheck(name, float(lat), float(lon), verdict,
-                          _notes((x, y), forms, site.layers, costs, wanted), forms, wanted)
+                          _notes((x, y), forms, site.layers, costs, wanted, _dense((x, y), site, costs)), forms, wanted)
         if suggest and verdict != GOOD:
             check = replace(check, better=_better((x, y), verdict, site, dem, costs, wanted))
         out.append(check)
@@ -162,7 +162,13 @@ def _verdict(forms, wanted=None) -> str:
     return GOOD if any(f.clear * 2 >= DIRECTIONS for f in forms) else CAUTION
 
 
-def _notes(point, forms, layers, costs, wanted=None) -> tuple[str, ...]:
+def _dense(point, site, costs) -> bool:
+    x, y = point
+    half = costs.station.platform_length / 2
+    return bool(site.sample([(x - half, y), (x, y), (x + half, y)], costs.building.assumed_coverage).dense.any())
+
+
+def _notes(point, forms, layers, costs, wanted=None, dense=False) -> tuple[str, ...]:
     """부지의 문제를 사람이 읽을 말로."""
     c = costs.station
     notes = []
@@ -184,6 +190,8 @@ def _notes(point, forms, layers, costs, wanted=None) -> tuple[str, ...]:
         area = best.building * 2 * c.half_width * c.platform_length
         notes.append(f"건물 밀집: 건물이 적은 방향 {best.clear}/{DIRECTIONS}, "
                      f"가장 나은 방향도 부지의 {best.building:.0%} (약 {area:,.0f} m²)")
+    if dense and wanted != UNDERGROUND:
+        notes.append("밀집 시가지: 지상이나 고가로 지나는 구간은 협의·보완이 필요한 안이 된다")
     under = forms[2]
     near = shapely.Point(point).buffer(c.platform_length / 2)
     names = []

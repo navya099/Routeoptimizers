@@ -113,13 +113,22 @@ def underground_cost(depth, station) -> np.ndarray:
     개착은 표의 범위를 넘으면 마지막 기울기로 늘린다. 터널정거장을 둘 수 있는 깊이에서는 둘 중 싼 쪽이다.
     """
     depth = np.asarray(depth, dtype=float)
-    x, y = station.underground_depths, station.underground
+    x, long = station.underground_depths, np.asarray(station.underground, dtype=float)
+    short = np.asarray(station.underground_short, dtype=float)
+    # 층수마다 고정비가 있어 승강장 길이에 비례하지 않는다
+    y = short + (long - short) * ((station.platform_length - station.short_platform)
+                                  / (station.priced_platform - station.short_platform))
     slope = (y[-1] - y[-2]) / (x[-1] - x[-2])
     structure = np.interp(depth, x, y) + np.maximum(depth - x[-1], 0.0) * slope
     longer = station.platform_length / station.priced_platform
-    cut = structure + station.underground_area * station.underground_building_per_m2
-    cavern = station.cavern + station.cavern_building
-    return longer * np.where(depth >= station.cavern_min_depth, np.minimum(cut, cavern), cut)
+    cut = structure + longer * station.underground_area * station.underground_building_per_m2
+    cavern = (station.cavern + station.cavern_building) * y[-1] / long[-1]
+    return np.where(depth >= station.cavern_min_depth, np.minimum(cut, cavern), cut)
+
+
+def excess_depth(height, station) -> np.ndarray:
+    """승강장이 최대 깊이를 넘는 정도 (m)."""
+    return np.maximum(-np.asarray(height, dtype=float) - station.max_depth, 0.0)
 
 
 def stop_windows(length: float, station, fixed=()) -> list[tuple[float, float]]:
@@ -160,7 +169,8 @@ def station_costs(height, length, site: SiteSamples, costs) -> np.ndarray:
     elevated = ~under & (water | (height >= BRIDGE_HEIGHT))
     unusable = water or site.restricted.any()
     return (structure_cost(height, under, elevated, site.urban.mean() > 0.5, c)
-            + extra_land(length, site, costs).sum() + unusable * UNUSABLE)
+            + extra_land(length, site, costs).sum() + unusable * UNUSABLE
+            + excess_depth(height, c) * c.depth_penalty)
 
 
 def extra_land(length, site: SiteSamples, costs) -> np.ndarray:
@@ -245,7 +255,8 @@ def place_stops(stations, sections: Sections, costs, curves=(), fixed=()) -> lis
             off = np.abs(center - (low + high) / 2)
             # 지정 정거장은 측점 간격 안에서 승강장이 종곡선에 걸리지 않는 쪽으로 맞춘다
             near = np.flatnonzero(off <= max(off.min(), step if pinned else (high - low) / 2))
-            score = (cost + land + excess * 1000 * c.grade_penalty + unusable * UNUSABLE + bend
+            score = (cost + land + excess * 1000 * c.grade_penalty
+                     + excess_depth(height, c) * c.depth_penalty + unusable * UNUSABLE + bend
                      + kind_shortfall(wanted, height, water, c) * UNUSABLE
                      + off * 1e-3)[near]     # 조건이 같으면 가운데에 가까운 곳
             i, name = int(near[score.argmin()]), f"중간{k}"

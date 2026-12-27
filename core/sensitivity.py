@@ -41,7 +41,7 @@ FACTORS = (
     Factor("교량 공사비", ("per_km.bridge", "per_km.bridge_on_water")),
     Factor("토공 공사비", ("per_km.earthwork", "earthwork.cut_per_m3", "earthwork.fill_per_m3")),
     Factor("정거장 공사비", tuple(f"station.{k}" for k in (
-        "surface", "elevated", "underground", "surface_building", "elevated_building",
+        "surface", "elevated", "underground", "underground_short", "surface_building", "elevated_building",
         "underground_building_per_m2", "terminal_building", "communication", "cavern", "cavern_building"))),
     Factor("궤도·시스템 공사비", ("track.*",)),
 )

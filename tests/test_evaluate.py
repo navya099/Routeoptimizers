@@ -7,7 +7,7 @@ from myalignment.alignment import Alignment
 from myalignment.profile import Profile, ProfileType
 
 from core.costs import load_costs
-from core.evaluate import HARD_PENALTY, Evaluator
+from core.evaluate import HARD_PENALTY, Evaluator, find_violations
 from core.route import Route
 from core.sections import BRIDGE, EARTH, OFFSETS, TUNNEL, SiteSamples, build_sections, to_structures
 
@@ -197,3 +197,14 @@ def test_costs_file_can_be_replaced(tmp_path, monkeypatch):
     path.write_text("[per_km]\nbridge = 1\n", encoding="utf-8")
     monkeypatch.setenv("ROUTEOPT_COSTS", str(path))
     assert load_costs().per_km.bridge == 1
+
+
+def test_deep_station_is_a_violation():
+    costs = load_costs()
+    r = make_route(-80.0, site())
+    e = Evaluator(costs=costs).evaluate(r)
+    n = len(e.stops)
+    assert e.violations["깊은 정거장"] == pytest.approx(n * costs.station.platform_length)
+    found = [v for v in find_violations(r, e.stops, costs) if v.kind == "깊은 정거장"]
+    assert len(found) == n and "80 m (한도 60 m)" in found[0].detail
+    assert "깊은 정거장" not in Evaluator(costs=costs).evaluate(make_route(-50.0, site())).violations

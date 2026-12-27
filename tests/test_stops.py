@@ -9,7 +9,7 @@ import pytest
 from core.costs import load_costs
 from core.sections import SiteSamples, build_sections
 from core.route import Curve
-from core.stops import place_stops, platform_radius, underground_cost
+from core.stops import excess_depth, place_stops, platform_radius, underground_cost
 
 COSTS = load_costs()
 STATIONS = np.arange(0, 10001, 50.0)
@@ -54,14 +54,31 @@ def test_underground_cost_by_depth():
         [51800, 51800, 59000, 116900, 116900 + 10 * slope])
 
 
+def test_underground_cost_by_platform_length():
+    """120m 는 표의 값 그대로, 그 사이는 보간한다. 역사 건축은 길이에 비례한다."""
+    c = copy.deepcopy(COSTS.station)
+    c.platform_length = 120.0
+    assert underground_cost(20.5, c) == pytest.approx(50600 + 22000 * 0.6)
+    c.platform_length = 160.0
+    assert underground_cost(20.5, c) == pytest.approx((50600 + 66200) / 2 + 22000 * 0.8)
+
+
+def test_station_avoids_excessive_depth():
+    """산 아래 깊은 곳 대신 허용 범위 안의 얕은 곳을 고르고, 피할 수 없으면 위반이다."""
+    height = np.where((STATIONS > 4000) & (STATIONS < 9000), -150.0, -50.0)
+    assert stops(height)[1].height == pytest.approx(-50)
+    assert stops(-150.0)[1].height == pytest.approx(-150)
+    assert excess_depth([-150.0, -60.0, 5.0], COSTS.station).tolist() == [90, 0, 0]
+
+
 def test_deep_station_becomes_cavern():
     """터널정거장은 토피가 나오는 깊이부터, 개착보다 쌀 때만 쓴다. 깊이에 따라 비싸지지 않는다."""
     c = copy.deepcopy(COSTS.station)
     cavern = c.cavern + c.cavern_building
     shallow, *deep = underground_cost(np.array([42.9, 43.0, 80.0]), c)
     assert shallow > cavern and deep == [cavern, cavern]
-    c.platform_length = c.priced_platform / 2
-    assert underground_cost(60.0, c) == cavern / 2
+    c.platform_length = c.short_platform
+    assert underground_cost(60.0, c) == pytest.approx(cavern * 85300 / 116900)
     c.cavern = 1e9
     assert underground_cost(43.0, c) == pytest.approx(underground_cost(42.99, c), rel=0.01)
 

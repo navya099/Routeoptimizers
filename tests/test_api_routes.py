@@ -96,6 +96,24 @@ class TestApiRoutes(unittest.TestCase):
         self.assertEqual({c["name"]: c["speed"] for c in classes},
                          {"일반철도": 150, "도시철도": 100, "준고속철도": 250, "고속철도": 350})
 
+    def test_design_options(self):
+        body = {"start": [37.5, 127.0], "end": [37.6, 127.1]}
+        with (patch("web.api_routes.compute") as mock_compute,
+              patch("web.api_routes.render_comparison_report", return_value="")):
+            mock_compute.return_value.top = []
+            self.client.post("/api/compute", json={
+                **body, "station_count": 4, "platform_length": "250", "max_grade": ""})
+            sent = mock_compute.call_args.kwargs
+            self.assertEqual((sent["station_count"], sent["platform_length"], sent["max_grade"]),
+                             (4, 250.0, None))
+            for wrong in ({"station_count": 2.5}, {"max_grade": "급함"},
+                          {"platform_length": True}, {"max_grade": "nan"}):
+                r = self.client.post("/api/compute", json={**body, **wrong})
+                self.assertEqual(r.status_code, 400, wrong)
+        r = self.client.post("/api/compute", json={**body, "max_grade": 40})
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("최급기울기", r.get_json()["message"])
+
     def test_compute_exception(self):
         with patch("web.api_routes.compute", side_effect=RuntimeError("boom")):
             r = self.client.post("/api/compute", json={

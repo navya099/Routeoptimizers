@@ -25,9 +25,10 @@ def with_strict_penalties(costs, factor: float):
     """조건 위반 벌점만 factor 배로 올린 단가."""
     strict = copy.deepcopy(costs)
     for table, names in ((strict.underground, ["penalty"]),
-                         (strict.station, ["grade_penalty"]),
+                         (strict.station, ["grade_penalty", "curve_penalty"]),
                          (strict.constraint, [
-                             "water_penalty", "along_river_penalty", "restricted_penalty"])):
+                             "water_penalty", "along_river_penalty", "restricted_penalty",
+                             "long_grade_penalty"])):
         for name in names:
             setattr(table, name, getattr(table, name) * factor)
     return strict

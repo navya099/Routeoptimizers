@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from core.route import Route
-from core.standards import Standard, load_standard
+from core.standards import LEGAL_GRADE, MIXED_GRADE, Standard, load_standard
 from core.stops import Stop, place_stops, structure_cost
 from core.sections import (
     BRIDGE, EARTH, TUNNEL,
@@ -19,6 +19,8 @@ from core.sections import (
 )
 
 HARD_PENALTY = -1e6
+TIGHT_PLATFORM, LONG_GRADE = "급곡선 승강장", "긴 급기울기"
+LONG_SPAN, STEEP_SPAN = 10000.0, 6000.0
 
 
 @dataclass(frozen=True)
@@ -66,7 +68,42 @@ def find_violations(route: Route, stops, costs) -> list[Violation]:
             out.append(Violation(
                 "정거장 급기울기", stop.station - half, stop.station + half,
                 f"{stop.name} {(limit + stop.excess_grade) * 1000:.1f}‰ (한도 {limit * 1000:.0f}‰)"))
+        if stop.radius < costs.station.min_curve_radius:
+            out.append(Violation(
+                TIGHT_PLATFORM, stop.station - half, stop.station + half,
+                f"{stop.name} R {stop.radius:.0f} m (기준 {costs.station.min_curve_radius:.0f} m)"))
+    if route.standard.passenger_only:
+        out += [Violation(LONG_GRADE, a, b, detail)
+                for a, b, _, detail in long_grades(sta, route.design_elevs)]
     return sorted(out, key=lambda v: v.start)
+
+
+def long_grades(stations, design) -> list[tuple[float, float, float, str]]:
+    """
+    여객전용선의 긴 급기울기 (건설기준 규정 제10조 1항 단서).
+
+    연속 10km 의 평균기울기가 25 permil 을 넘거나, 35 permil 구간이 연속 6km 를 넘는 곳.
+    Returns:
+        [(시작 측점, 끝 측점, 한도를 넘는 고저차 m, 설명)]
+    """
+    s, z = np.asarray(stations, float), np.asarray(design, float)
+    out = []
+    begin = s[s <= s[-1] - LONG_SPAN]
+    if len(begin):
+        climb = np.abs(np.interp(begin + LONG_SPAN, s, z) - np.interp(begin, s, z))
+        over = climb - LONG_SPAN * MIXED_GRADE
+        for on, i, j in runs(over > 1e-6):
+            if on:
+                out.append((float(begin[i]), float(begin[j - 1] + LONG_SPAN), float(over[i:j].max()),
+                            f"10 km 평균 {climb[i:j].max() / LONG_SPAN * 1000:.1f}‰ (한도 25‰)"))
+    slope = np.diff(z) / np.diff(s)
+    for sign in (1, -1):
+        for on, i, j in runs(sign * slope >= LEGAL_GRADE - 5e-4):
+            length = s[j] - s[i]
+            if on and length > STEEP_SPAN:
+                out.append((float(s[i]), float(s[j]), float((length - STEEP_SPAN) * LEGAL_GRADE),
+                            f"35‰ 구간 {length / 1000:.1f} km (한도 6 km)"))
+    return out
 
 
 def track_per_km(costs) -> float:
@@ -83,7 +120,7 @@ class Evaluator:
         if route is None or self._violates_limits(route):
             return Evaluation(HARD_PENALTY, constraints_ok=False)
 
-        stops = place_stops(route.stations, route.sections, self.costs)
+        stops = place_stops(route.stations, route.sections, self.costs, route.curves)
         breakdown = self._breakdown(route, stops)
         cost = sum(breakdown.values())
         penalty, violations = self._violations(route, stops)
@@ -94,7 +131,8 @@ class Evaluator:
         # 곡선이 없는 직선 노선은 위반이 아니다
         if min(route.radii, default=math.inf) < self.standard.min_radius - 1e-6:
             return True
-        return max(abs(g) for _, g in route.grades) > self.standard.max_grade + 1e-6
+        limits = self.standard.grade_limits([s for s, _ in route.pvis], route.curves)
+        return any(abs(g) > limit + 1e-6 for (_, g), limit in zip(route.grades, limits))
 
     def _baseline(self, route: Route) -> float:
         km = math.dist(route.tm_coords[0], route.tm_coords[-1]) / 1000
@@ -129,14 +167,21 @@ class Evaluator:
         along = sum(excess for *_, excess in river_excess(
             s.site.water & (s.kind == BRIDGE), s.length, s.site, c))
         steep = sum(stop.excess_grade for stop in stops)
+        tight = sum(stop.radius < c.station.min_curve_radius for stop in stops)
+        climbs = (long_grades(route.stations, route.design_elevs)
+                  if self.standard.passenger_only else [])
 
         penalty = (sum((v * s.length).sum() * prices[k] for k, v in shortfalls.items())
                    + along * c.constraint.along_river_penalty
-                   + steep * 1000 * c.station.grade_penalty)
+                   + steep * 1000 * c.station.grade_penalty
+                   + tight * c.station.curve_penalty
+                   + sum(over for *_, over, _ in climbs) * c.constraint.long_grade_penalty)
         violations = {k: float(s.length[v > 0].sum()) for k, v in shortfalls.items()}
         restricted = "보호구역/범위 밖 지상 통과"
         violations[restricted] = float((shortfalls[restricted] * s.length).sum())
         violations["하천 종단 통과"] = float(along)
         violations["정거장 급기울기"] = float(
             sum(stop.excess_grade > 0 for stop in stops) * c.station.platform_length)
+        violations[TIGHT_PLATFORM] = float(tight * c.station.platform_length)
+        violations[LONG_GRADE] = float(sum(b - a for a, b, *_ in climbs))
         return float(penalty), {k: v for k, v in violations.items() if v > 0}

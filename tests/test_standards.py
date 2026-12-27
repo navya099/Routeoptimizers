@@ -1,4 +1,5 @@
 """노선 등급별 기준과, 그 기준으로 만든 노선."""
+import math
 import random
 
 import numpy as np
@@ -7,9 +8,11 @@ import pytest
 from core.costs import load_costs
 from core.profilecreator import create_profile
 from core.route_builder import RouteBuilder
+from core.evaluate import LONG_GRADE, Evaluator, long_grades
+from core.route import Curve
 from core.run import run_process
 from core.sections import SiteSamples
-from core.standards import class_names, load_standard
+from core.standards import OptionError, class_names, load_standard
 from ga.genes import Genes, fit_plan
 from out.out_ga import format_top10
 from tests.fakes import FakeDem
@@ -59,10 +62,10 @@ def check_route(route, standard):
         assert c.spiral == standard.spiral_length(c.radius)
         assert c.ec_sta - c.bc_sta >= standard.min_element - 1e-6
     grades = [g for _, g in route.grades]
-    big = [i for i, d in enumerate(np.abs(np.diff(grades)), start=1) if d > 0.001]
+    big = [i for i, d in enumerate(np.abs(np.diff(grades)), start=1) if d >= standard.min_break - 1e-9]
     curves = route.vertical_curves
     assert len(curves) == len(big)
-    assert all(v.radius >= standard.vertical_radius - 1e-3 for v in curves)
+    assert all(v.radius >= standard.vertical_radius - 1e-3 and v.length >= 20 - 1e-6 for v in curves)
     # 이웃 종곡선 사이에 승강장이 들어갈 직선이 남는다
     platform = standard.costs.station.platform_length
     for a, b in zip(curves, curves[1:]):
@@ -152,3 +155,77 @@ def test_search_uses_one_class(standard, monkeypatch):
         check_route(c.route, standard)
         assert max(c.route.radii, default=0) <= 20000
     assert {e["등급"]["이름"] for e in format_top10(top, 10)} == {standard.name}
+
+
+def test_options_change_only_this_search():
+    chosen = load_standard("준고속철도", 4, 250, 0.03)
+    assert (chosen.costs.station.count, chosen.costs.station.platform_length,
+            chosen.max_grade) == (4, 250, 0.03)
+    default = load_standard("준고속철도")
+    assert (default.costs.station.count, default.costs.station.platform_length,
+            default.max_grade) == (2, 300, 0.025)
+
+
+@pytest.mark.parametrize("options", [
+    {"station_count": 1}, {"platform_length": 20}, {"platform_length": 1000},
+    {"max_grade": 0.036}, {"max_grade": 0.001}, {"max_grade": math.nan}])
+def test_options_out_of_range(options):
+    with pytest.raises(OptionError):
+        load_standard("도시철도", **options)
+
+
+def test_option_limits_are_allowed():
+    assert load_standard("일반철도", max_grade=35 / 1000).max_grade == 0.035
+    assert load_standard("일반철도", max_grade=5 / 1000).max_grade == 0.005
+
+
+def test_too_many_stations_for_distance():
+    standard = load_standard("고속철도", station_count=10)
+    with pytest.raises(OptionError, match="정거장 간격"):
+        standard.for_distance(20000)
+    close = load_standard("도시철도", station_count=10).for_distance(10000)
+    assert close.vip_spacing < load_standard("도시철도").vip_spacing
+    assert close.for_distance(10000) == close
+
+
+def test_passenger_only_depends_on_grade():
+    assert not load_standard("일반철도").passenger_only
+    assert load_standard("일반철도", max_grade=0.03).passenger_only
+    assert load_standard("고속철도").passenger_only
+    assert not load_standard("도시철도").passenger_only       # 전기동차전용선
+
+
+def test_grade_is_reduced_on_curves():
+    standard = load_standard("도시철도")
+    limits = standard.grade_limits([0, 1000, 2000, 3000], [Curve(1100, 1500, 700.0, 1, 100, 50)])
+    assert limits == pytest.approx([0.035, 0.034, 0.035])
+
+
+def test_long_grades():
+    s = np.arange(0, 20001, 25.0)
+    assert long_grades(s, 0.025 * s) == []
+    average = long_grades(s, 0.026 * s)
+    assert len(average) == 1 and average[0][:2] == (0, 20000)
+    assert average[0][2] == pytest.approx(10)
+    steep = long_grades(s, 0.035 * np.minimum(s, 7000))
+    assert [round(x[2]) for x in steep] == [35]
+    assert long_grades(s, 0.035 * np.minimum(s, 6000)) == []
+
+
+def test_options_reach_the_route(monkeypatch):
+    monkeypatch.setattr("core.route_builder.SrtmDEM30", FakeDem)
+    random.seed(0)
+    standard = load_standard("일반철도", station_count=5, platform_length=300, max_grade=0.015)
+    top = run_process((37.5665, 126.9780), (37.45, 127.25), 10, 2, 50, standard=standard)
+    assert top
+    for c in top:
+        check_route(c.route, c.route.standard)
+        assert max(abs(g) for _, g in c.route.grades) <= 0.015 + 1e-6
+        assert len(c.evaluation.stops) == 5
+    assert {e["승강장길이"] if "승강장길이" in e else e["등급"]["승강장길이"]
+            for e in format_top10(top, 10)} == {300}
+
+
+def test_only_passenger_lines_have_long_grade_limit():
+    route = RouteBuilder(FakeDem(), 25, standard=load_standard("도시철도")).build(IPS, [500.0, 500.0])
+    assert Evaluator(load_standard("도시철도")).evaluate(route).violations.get(LONG_GRADE, 0) == 0

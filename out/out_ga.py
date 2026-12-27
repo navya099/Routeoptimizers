@@ -4,6 +4,8 @@ GA 최종 후보를 웹/엑셀/지도용 dict 로 변환.
 
 반환 dict 는 json 직렬화 가능한 원시 타입만 포함한다.
 """
+import math
+
 from core.evaluate import Violation, find_violations
 from core.route import Route
 from core.sections import BRIDGE, EARTH, TUNNEL
@@ -17,6 +19,8 @@ FOLLOW_UP = {      # 위반 종류 → 다음 단계에서 할 일
     "하천 여유고 부족": "계획홍수위 확인, 하천관리청 협의 후 종단 조정",
     "하천 종단 통과": "하천관리청 협의 또는 횡단 위치 조정",
     "정거장 급기울기": "정거장 위치 또는 종단 조정",
+    "급곡선 승강장": "정거장 위치 또는 평면선형 조정",
+    "긴 급기울기": "종단 완화 또는 열차 성능 검토 (건설기준 규정 제10조)",
     "보호구역/범위 밖 지상 통과": "보호구역 관할기관 협의 또는 우회",
 }
 
@@ -48,6 +52,7 @@ def format_top10(population: list[Candidate], top_n: int) -> list[dict]:
 def _format_stop(route: Route, stop: Stop) -> dict:
     lon, lat = route.wgs_at(stop.station)
     return {"name": stop.name, "station": stop.station, "kind": stop.kind,
+            "radius": None if math.isinf(stop.radius) else float(stop.radius),   # 승강장이 걸친 곡선
             "height": stop.height, "cost": round(stop.cost, 1), "lat": lat, "lon": lon}
 
 
@@ -72,6 +77,8 @@ def _format(index: int, cand: Candidate) -> dict:
                  "최소곡선반경": route.standard.min_radius,
                  "최급기울기": route.standard.max_grade * 1000,
                  "최소종곡선반경": route.standard.vertical_radius,
+                 "정거장수": route.standard.costs.station.count,
+                 "여객전용": route.standard.passenger_only,
                  "승강장길이": route.standard.costs.station.platform_length},
         "판정": NEEDS_WORK if evaluation.violations else COMPLIANT,
         "노선연장": float(alignment.length),

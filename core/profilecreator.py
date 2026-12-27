@@ -13,7 +13,7 @@ def ground_vip_stations(length: float, spacing: float = 0.0) -> np.ndarray:
 
 
 def create_profile(stations, ground, vip_stations, vip_elevations=None,
-                   max_grade: float = 0.035, end_elevations=(np.nan, np.nan),
+                   max_grade=0.035, end_elevations=(np.nan, np.nan),
                    terminal_grade: float | None = None, spacing: float = MIN_VIP_DISTANCE,
                    max_break=None) -> tuple[np.ndarray, np.ndarray]:
     """
@@ -28,6 +28,7 @@ def create_profile(stations, ground, vip_stations, vip_elevations=None,
         stations, ground: 측점별 지반고. 첫 측점과 끝 측점이 시종점
         vip_elevations: nan 이면 지반 + MIN_COVER. 생략하면 모두 nan
         end_elevations: 시점, 종점 계획고. nan 이면 지반 + MIN_COVER
+        max_grade: 값 하나, 또는 VIP 측점 → 구간별 값
         max_break: VIP 간격 → 기울기 변화 한도. 생략하면 제한하지 않는다
         terminal_grade: 시종점에서 첫 VIP 까지의 기울기 한도 (승강장). 짧은 노선은 무시
     Returns:
@@ -55,9 +56,9 @@ def create_profile(stations, ground, vip_stations, vip_elevations=None,
             head.append((sta, elev))
     s, e = np.array(head + tail).T
 
-    grades = np.full(len(s) - 1, max_grade)
+    grades = max_grade(s) if callable(max_grade) else np.full(len(s) - 1, max_grade)
     if level_ends:
-        grades[[0, -1]] = min(terminal_grade, max_grade)
+        grades[[0, -1]] = np.minimum(terminal_grade, grades[[0, -1]])
     e = limit_grade(s, e, grades)
     if max_break is not None and len(s) > 2:
         gaps = np.diff(s)

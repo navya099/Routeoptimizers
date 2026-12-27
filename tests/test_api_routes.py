@@ -125,6 +125,17 @@ class TestApiRoutes(unittest.TestCase):
                 r = self.client.post("/api/compute", json={**body, "vias": wrong})
                 self.assertEqual(r.status_code, 400, wrong)
 
+    def test_station_kinds(self):
+        body = {"start": [37.5, 127.0], "end": [37.6, 127.1], "vias": [[37.55, 127.05]]}
+        with patch("web.api_routes.check_sites", return_value=[]) as mock_check:
+            for kinds in (["지하"], ["지하", "공중", None], "지하", [["지하"], None, None], [1, None, None]):
+                r = self.client.post("/api/check-stations", json={**body, "station_kinds": kinds})
+                self.assertEqual(r.status_code, 400, kinds)
+            r = self.client.post("/api/check-stations",
+                                 json={**body, "station_kinds": ["지하", None, "고가"]})
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(mock_check.call_args.kwargs["station_kinds"], ["지하", None, "고가"])
+
     def test_check_stations(self):
         body = {"start": [37.5, 127.0], "end": [37.6, 127.1], "vias": [[37.55, 127.05]]}
         with patch("web.api_routes.check_sites", return_value=[{"name": "시점"}]) as mock_check:

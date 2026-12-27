@@ -51,6 +51,7 @@ class SiteCheck:
     verdict: str
     notes: tuple[str, ...]
     forms: tuple[Form, ...]
+    wanted: str | None = None        # 사용자가 고른 형식. 판정은 이 형식만 본다
     better: dict | None = None       # 가까운 더 나은 자리 {lat, lon, distance, verdict}
 
     def to_dict(self) -> dict:
@@ -63,7 +64,8 @@ class SiteCheck:
 def summary_lines(check: dict) -> list[str]:
     """to_dict 한 점검 결과를 글로. 첫 줄은 판정."""
     forms = ", ".join(form_text(f) for f in check["forms"])
-    lines = [f'{check["name"]}: {check["verdict"]} ({forms})', *check["notes"]]
+    chosen = f', {check["wanted"]} 지정' if check["wanted"] else ""
+    lines = [f'{check["name"]}{chosen}: {check["verdict"]} ({forms})', *check["notes"]]
     if check["better"]:
         b = check["better"]
         lines.append(f'{b["distance"]:.0f} m 옆에 {b["verdict"]} 자리: {b["lat"]:.5f}, {b["lon"]:.5f}')
@@ -81,19 +83,21 @@ def check_stations(start, vias, end, site, dem, costs, suggest: bool = True) -> 
     Args:
         start, vias, end: (위도, 경도)
         site: gis.site.SiteMap
-        costs: 등급의 단가 (Standard.costs)
+        costs: 등급의 단가 (Standard.costs). 형식을 골랐으면(station.kinds) 그 형식으로 판정한다
         suggest: 적합하지 않은 자리에 가까운 더 나은 자리를 찾아 줄지
     """
     names = ["시점", *(f"지정 {k}" for k in range(1, len(vias) + 1)), "종점"]
     out = []
-    for name, (lat, lon) in zip(names, (start, *vias, end)):
+    places = (start, *vias, end)
+    for name, (lat, lon), wanted in zip(
+            names, places, costs.station.kinds or [None] * len(places), strict=True):
         x, y = convert_coordinates((lon, lat), 4326, 5186)
         forms = _forms((x, y), site, dem, costs)
-        verdict = _verdict(forms)
+        verdict = _verdict(forms, wanted)
         check = SiteCheck(name, float(lat), float(lon), verdict,
-                          _notes((x, y), forms, site.layers, costs), forms)
+                          _notes((x, y), forms, site.layers, costs, wanted), forms, wanted)
         if suggest and verdict != GOOD:
-            check = replace(check, better=_better((x, y), verdict, site, dem, costs))
+            check = replace(check, better=_better((x, y), verdict, site, dem, costs, wanted))
         out.append(check)
     return out
 
@@ -150,17 +154,21 @@ def _summarize(kind, tries) -> Form:
                 float(share), float(cost))
 
 
-def _verdict(forms) -> str:
+def _verdict(forms, wanted=None) -> str:
+    forms = [f for f in forms if wanted in (None, f.kind)]
     if not any(f.free for f in forms):
         return BAD
     # 노선이 지나는 방향을 고를 여지가 절반은 있어야 한다
     return GOOD if any(f.clear * 2 >= DIRECTIONS for f in forms) else CAUTION
 
 
-def _notes(point, forms, layers, costs) -> tuple[str, ...]:
+def _notes(point, forms, layers, costs, wanted=None) -> tuple[str, ...]:
     """부지의 문제를 사람이 읽을 말로."""
     c = costs.station
     notes = []
+    others = [f.kind for f in forms if f.free]
+    if wanted and wanted not in others and others:
+        notes.append(f"{wanted}로는 둘 수 없음 (가능한 형식: {', '.join(others)})")
     surface = forms[0]
     if surface.free < DIRECTIONS:
         reach = shapely.Point(point).buffer(c.platform_length / 2)
@@ -201,14 +209,14 @@ def _named(layer, index) -> str:
     return f" ({', '.join(names[:3])})" if names else ""
 
 
-def _better(point, verdict, site, dem, costs) -> dict | None:
+def _better(point, verdict, site, dem, costs, wanted=None) -> dict | None:
     """가장 가까운 더 나은 자리. 적합한 곳이 없으면 주의인 곳."""
     fallback = None
     for radius in SEARCH:
         for k in range(DIRECTIONS):
             angle = 2 * math.pi * k / DIRECTIONS
             p = (point[0] + radius * math.cos(angle), point[1] + radius * math.sin(angle))
-            found = _verdict(_forms(p, site, dem, costs))
+            found = _verdict(_forms(p, site, dem, costs), wanted)
             if _RANK[found] >= _RANK[verdict] or (fallback and found != GOOD):
                 continue
             lon, lat = convert_coordinates(p, 5186, 4326)

@@ -19,14 +19,12 @@ from core.profile_optimizer import optimize_profile
 from core.route import Route, find_curves
 from core.sections import SiteSamples, build_sections, to_structures
 from core.standards import Standard, load_standard
+from core.stops import held_kinds, terminal_grounds, terminal_heights, terminal_kinds
 from core.waypoints import along_guide, via_stations
 from xref.srtm30 import SrtmDEM30
 from xref.utils.coordinate_utils import convert_coordinates
 
 logger = logging.getLogger(__name__)
-
-
-MAX_TERMINAL_HEIGHT = 15.0    # 시종점 최대 높이 (m)
 
 
 class RouteBuilder:
@@ -81,7 +79,6 @@ class RouteBuilder:
         curves = find_curves(alignment, self.standard)
         if vips is None:
             found = optimize_profile(stations, ground, samples, crossings, self.costs, self.standard,
-                                     max_terminal_height=MAX_TERMINAL_HEIGHT,
                                      height_step=self.height_step, curves=curves,
                                      fixed=fixed)
             vip_stations, vip_elevs = found or (
@@ -92,7 +89,7 @@ class RouteBuilder:
             along = np.maximum.accumulate(self.progress(tm_coords, stations, fixed))
             where, vip_elevs = np.array(vips, dtype=float).reshape(-1, 2).T
             vip_stations = np.interp(where, along, stations)
-            ends = self._terminal_elevations(where, vip_elevs, ground)
+            ends = self._terminal_elevations(where, vip_elevs, stations, ground)
         vip_stations, vip_elevs = create_profile(
             stations, ground, vip_stations, vip_elevs, end_elevations=ends,
             max_grade=lambda s: self.standard.grade_limits(s, curves),
@@ -103,7 +100,9 @@ class RouteBuilder:
         if profile is None:
             return None
         design = [profile.elevation_at(s) for s in stations]
-        sections = build_sections(stations, design, ground, samples, self.costs)
+        sections = build_sections(
+            stations, design, ground, samples, self.costs,
+            held_kinds(stations, design, ground, samples, self.costs.station, fixed))
 
         alignment = replace(
             alignment,
@@ -137,16 +136,18 @@ class RouteBuilder:
             logger.debug("종곡선 배치 실패: %s", e)
             return None
 
-    def _terminal_elevations(self, where, elevations, ground) -> tuple[float, float]:
+    def _terminal_elevations(self, where, elevations, stations, ground) -> tuple[float, float]:
         """시종점 계획고 (진행도 0 과 1 의 VIP). 정하지 않았으면 nan."""
         c = self.costs.station
         ends = []
-        for at_end, g in ((where <= 0, ground[0]), (where >= 1, ground[-1])):
-            if not c.underground_terminals or not at_end.any():
+        for at_end, g, kind in zip((where <= 0, where >= 1), terminal_grounds(stations, ground, c),
+                                   terminal_kinds(c)):
+            low, high = terminal_heights(c, kind)
+            if low == high or not at_end.any():
                 ends.append(np.nan)
             else:
                 ends.append(float(np.clip(
-                    elevations[at_end][0], g - c.max_terminal_depth, g + MAX_TERMINAL_HEIGHT)))
+                    elevations[at_end][0], g + low, g + high)))
         return tuple(ends)
 
     @staticmethod

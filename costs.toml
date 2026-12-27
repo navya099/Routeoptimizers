@@ -46,6 +46,7 @@ max_grade = 0.008               # 승강장 최대 기울기 (도시철도건설
 curve_penalty = 20000           # 반경 min_curve_radius 미만 곡선에 놓인 승강장 1개소당 벌점
 min_curve_radius = 600.0        # 승강장을 둘 수 있는 최소 곡선반경 (m). 건설기준 규정 제22조
 grade_penalty = 1000            # 초과 1 permil 당 벌점
+kind_penalty = 50000            # 사용자가 고른 형식(지상/고가/지하)을 지키지 못한 정거장 1개소당 벌점
 search_ratio = 0.25             # 중간 정거장을 옮길 수 있는 범위 / 정거장 간격
 underground_terminals = true    # false 면 시종점을 지상(지반 + 5m)에 고정
 max_terminal_depth = 40.0       # [임시] 시종점 최대 깊이 (m)

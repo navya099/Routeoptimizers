@@ -20,6 +20,7 @@ FOLLOW_UP = {      # 위반 종류 → 다음 단계에서 할 일
     "하천 종단 통과": "하천관리청 협의 또는 횡단 위치 조정",
     "정거장 급기울기": "정거장 위치 또는 종단 조정",
     "급곡선 승강장": "정거장 위치 또는 평면선형 조정",
+    "지정 형식 불일치": "정거장 형식이나 위치 변경, 이웃 정거장과의 고저차 확인",
     "긴 급기울기": "종단 완화 또는 열차 성능 검토 (건설기준 규정 제10조)",
     "보호구역/범위 밖 지상 통과": "보호구역 관할기관 협의 또는 우회",
 }
@@ -52,6 +53,7 @@ def format_top10(population: list[Candidate], top_n: int) -> list[dict]:
 def _format_stop(route: Route, stop: Stop) -> dict:
     lon, lat = route.wgs_at(stop.station)
     return {"name": stop.name, "station": stop.station, "kind": stop.kind, "fixed": stop.fixed,
+            "wanted": stop.wanted,
             "radius": None if math.isinf(stop.radius) else float(stop.radius),   # 승강장이 걸친 곡선
             "height": stop.height, "cost": round(stop.cost, 1), "lat": lat, "lon": lon}
 

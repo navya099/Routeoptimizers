@@ -12,7 +12,7 @@ import numpy as np
 
 from core.route import Route
 from core.standards import LEGAL_GRADE, MIXED_GRADE, Standard, load_standard
-from core.stops import Stop, place_stops, structure_cost
+from core.stops import Stop, kind_heights, place_stops, structure_cost
 from core.sections import (
     BRIDGE, EARTH, TUNNEL,
     is_box, river_excess, runs, section_costs, section_shortfalls, shortfall_prices,
@@ -20,6 +20,7 @@ from core.sections import (
 
 HARD_PENALTY = -1e6
 TIGHT_PLATFORM, LONG_GRADE = "급곡선 승강장", "긴 급기울기"
+WRONG_KIND = "지정 형식 불일치"
 LONG_SPAN, STEEP_SPAN = 10000.0, 6000.0
 
 
@@ -72,6 +73,13 @@ def find_violations(route: Route, stops, costs) -> list[Violation]:
             out.append(Violation(
                 TIGHT_PLATFORM, stop.station - half, stop.station + half,
                 f"{stop.name} R {stop.radius:.0f} m (기준 {costs.station.min_curve_radius:.0f} m)"))
+        if stop.mismatch > 0:
+            low, high = kind_heights(stop.wanted, costs.station)
+            need = f"{low:.0f} m 이상" if math.isinf(high) else (
+                f"{high:.0f} m 이하" if math.isinf(low) else f"{low:.0f}~{high:.0f} m")
+            out.append(Violation(
+                WRONG_KIND, stop.station - half, stop.station + half,
+                f"{stop.name} {stop.wanted} 지정, 계획고-지반고 {stop.height:.1f} m ({need} 필요)"))
     if route.standard.passenger_only:
         out += [Violation(LONG_GRADE, a, b, detail)
                 for a, b, _, detail in long_grades(sta, route.design_elevs)]
@@ -169,6 +177,7 @@ class Evaluator:
             s.site.water & (s.kind == BRIDGE), s.length, s.site, c))
         steep = sum(stop.excess_grade for stop in stops)
         tight = sum(stop.radius < c.station.min_curve_radius for stop in stops)
+        wrong = [stop.mismatch for stop in stops if stop.mismatch > 0]
         climbs = (long_grades(route.stations, route.design_elevs)
                   if self.standard.passenger_only else [])
 
@@ -176,6 +185,7 @@ class Evaluator:
                    + along * c.constraint.along_river_penalty
                    + steep * 1000 * c.station.grade_penalty
                    + tight * c.station.curve_penalty
+                   + sum(1 + m / 10 for m in wrong) * c.station.kind_penalty
                    + sum(over for *_, over, _ in climbs) * c.constraint.long_grade_penalty)
         violations = {k: float(s.length[v > 0].sum()) for k, v in shortfalls.items()}
         restricted = "보호구역/범위 밖 지상 통과"
@@ -184,5 +194,6 @@ class Evaluator:
         violations["정거장 급기울기"] = float(
             sum(stop.excess_grade > 0 for stop in stops) * c.station.platform_length)
         violations[TIGHT_PLATFORM] = float(tight * c.station.platform_length)
+        violations[WRONG_KIND] = float(len(wrong) * c.station.platform_length)
         violations[LONG_GRADE] = float(sum(b - a for a, b, *_ in climbs))
         return float(penalty), {k: v for k, v in violations.items() if v > 0}

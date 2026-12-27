@@ -47,7 +47,7 @@ class ProcessResult:
 def compute(start, end, n_candidates, n_generations, top_n, chain,
             line_class: str | None = None,
             station_count: int | None = None, platform_length: float | None = None,
-            max_grade: float | None = None, vias=()) -> ProcessResult:
+            max_grade: float | None = None, vias=(), station_kinds=None) -> ProcessResult:
     """
     현장 지도 준비 + GA 실행 + 결과 포맷팅. 결과 파일은 만들지 않는다.
 
@@ -57,10 +57,12 @@ def compute(start, end, n_candidates, n_generations, top_n, chain,
         platform_length: 승강장 길이 (m)
         max_grade: 최급기울기 (‰)
         vias: 지정 정거장의 (위도, 경도). 모든 대안이 이 순서대로 지난다
+        station_kinds: 시점, 지정 정거장, 종점의 형식 (지상/고가/지하). None 인 곳은 자동
     Raises:
         core.standards.OptionError: 설계 조건이 잘못되었을 때
     """
-    standard = _standard(start, end, line_class, station_count, platform_length, max_grade, vias)
+    standard = _standard(start, end, line_class, station_count, platform_length, max_grade, vias,
+                         station_kinds)
     site = load_site(start, end, vias)
     results = run_process(start, end, n_candidates, n_generations, chain, site, standard, vias)
     top = format_top10(results, top_n)
@@ -75,7 +77,7 @@ def compute(start, end, n_candidates, n_generations, top_n, chain,
 
 def check_sites(start, end, line_class: str | None = None, station_count: int | None = None,
                 platform_length: float | None = None, max_grade: float | None = None,
-                vias=()) -> list[dict]:
+                vias=(), station_kinds=None) -> list[dict]:
     """
     탐색 전에 시점, 지정 정거장, 종점의 부지를 점검한다. 인자는 compute 와 같다.
 
@@ -83,20 +85,21 @@ def check_sites(start, end, line_class: str | None = None, station_count: int | 
         core.standards.OptionError: 설계 조건이 잘못되었을 때
         gis.osm.OsmUnavailableError: OSM 자료가 없을 때
     """
-    standard = _standard(start, end, line_class, station_count, platform_length, max_grade, vias)
+    standard = _standard(start, end, line_class, station_count, platform_length, max_grade, vias,
+                         station_kinds)
     site = load_site(start, end, vias)
     if site is None:
         raise OsmUnavailableError("ROUTEOPT_OSM_PBF 를 지정해야 부지를 점검할 수 있습니다")
     return [c.to_dict() for c in check_stations(start, vias, end, site, SrtmDEM30(), standard.costs)]
 
 
-def _standard(start, end, line_class, station_count, platform_length, max_grade, vias):
+def _standard(start, end, line_class, station_count, platform_length, max_grade, vias, kinds):
     """설계 조건을 반영한 등급 기준. max_grade 는 ‰."""
     if vias and station_count is None:
         station_count = len(vias) + 2
     return load_standard(
         line_class, station_count, platform_length,
-        None if max_grade is None else max_grade / 1000).for_distance(
+        None if max_grade is None else max_grade / 1000, kinds).for_distance(
             *straight_legs(start, *vias, end))
 
 

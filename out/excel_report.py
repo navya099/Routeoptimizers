@@ -99,9 +99,10 @@ def _violation_sheet(entries) -> pd.DataFrame:
 
 
 def _stop_sheet(entries) -> pd.DataFrame:
-    columns = {"name": "이름", "station": "측점", "kind": "형식", "fixed": "위치 지정", "height": "계획고-지반고", "radius": "곡선반경",
+    columns = {"name": "이름", "station": "측점", "kind": "형식", "fixed": "위치 지정", "wanted": "형식 지정", "height": "계획고-지반고", "radius": "곡선반경",
                "cost": "공사비(백만원)", "lat": "위도", "lon": "경도"}
-    rows = [{"ID": e["ID"], **s, "fixed": "지정" if s["fixed"] or s["name"] in ("시점", "종점") else "자동"}
+    rows = [{"ID": e["ID"], **s, "fixed": "지정" if s["fixed"] or s["name"] in ("시점", "종점") else "자동",
+             "wanted": s["wanted"] or "자동"}
             for e in entries for s in e["정거장목록"]]
     return pd.DataFrame(rows, columns=["ID", *columns]).rename(columns=columns).round(
         {"측점": 1, "계획고-지반고": 1, "위도": 6, "경도": 6})
@@ -109,7 +110,7 @@ def _stop_sheet(entries) -> pd.DataFrame:
 
 def _site_sheet(sites) -> pd.DataFrame:
     return pd.DataFrame([{
-        "정거장": s["name"], "판정": s["verdict"], "내용": ", ".join(s["notes"]) or "-",
+        "정거장": s["name"], "형식 지정": s["wanted"] or "자동", "판정": s["verdict"], "내용": ", ".join(s["notes"]) or "-",
         **{f'{f["kind"]} (억원)': round(f["cost"] / 100) if f["free"] else "불가" for f in s["forms"]},
         "위도": round(s["lat"], 6), "경도": round(s["lon"], 6)} for s in sites])
 

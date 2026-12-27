@@ -20,6 +20,10 @@ X, Y = 200000.0, 550000.0
 COSTS = load_standard("도시철도").costs
 
 
+def chosen(kind):
+    return load_standard("도시철도", 3, kinds=(None, kind, None)).costs
+
+
 class Level:
     def get_elevations(self, coords):
         return [50.0] * len(coords)
@@ -35,12 +39,12 @@ def box(x0, y0, x1, y1):
     return shapely.box(X + x0, Y + y0, X + x1, Y + y1)
 
 
-def check(layers, suggest=False, vias=((0, 0),)):
+def check(layers, suggest=False, vias=((0, 0),), costs=COSTS):
     site = SiteMap(osm.OsmLayers(layers), (X - 6000, Y - 3000, X + 6000, Y + 3000), Level())
     def wgs(x, y):
         return convert_coordinates((X + x, Y + y), 5186, 4326)[::-1]
     return check_stations(wgs(-5000, 0), [wgs(*v) for v in vias], wgs(5000, 0),
-                          site, Level(), COSTS, suggest)
+                          site, Level(), costs, suggest)
 
 
 def test_open_field_is_good():
@@ -93,6 +97,17 @@ def test_existing_subway_pushes_the_platform_down():
     assert under.depths == pytest.approx((32, 32), abs=2)
     assert any("시험선" in n and "32" in n for n in via.notes)
     assert EXISTING not in under.problems
+
+
+def test_verdict_follows_the_chosen_kind():
+    """형식을 고르면 그 형식만으로 판정한다."""
+    line = shapely.LineString([(X, Y - 2000), (X, Y + 2000)])
+    rail = {osm.RAIL: layer((line, "시험선"), underground=True)}
+    with patch("gis.station_check.DEPTHS", np.array([14.0, 20.0])):       # 피할 깊이가 없다
+        under, surface = (check(rail, costs=chosen(k))[1] for k in ("지하", "지상"))
+    assert (under.verdict, surface.verdict) == (BAD, GOOD)
+    assert "지하로는 둘 수 없음 (가능한 형식: 지상, 고가)" in under.notes
+    assert summary_lines(under.to_dict())[0].startswith("지정 1, 지하 지정: 부적합")
 
 
 def test_result_is_json_and_readable():

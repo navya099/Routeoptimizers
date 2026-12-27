@@ -6,12 +6,16 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
 
-from core.standards import spread
+from core.profilecreator import MIN_COVER
+from core.standards import STATION_KINDS, spread
 from core.sections import (
-    BRIDGE, BRIDGE_HALF_WIDTH, BRIDGE_HEIGHT, TUNNEL, Sections, SiteSamples, building_cost,
+    BRIDGE, BRIDGE_HALF_WIDTH, BRIDGE_HEIGHT, EARTH, TOLERANCE, TUNNEL, TUNNEL_DEPTH,
+    Sections, SiteSamples, building_cost,
 )
 
-SURFACE, ELEVATED, UNDERGROUND = "지상", "고가", "지하"
+SURFACE, ELEVATED, UNDERGROUND = STATION_KINDS
+MAX_TERMINAL_HEIGHT = 15.0      # 시종점 최대 높이 (m)
+MAX_ELEVATED_TERMINAL = 25.0    # 고가로 정한 시종점의 최대 높이 (m)
 ON_CURVE = 1e5      # 직선에 둘 수 있으면 곡선을 피하게 하는 벌점. 사업비와 점수에는 넣지 않는다
 UNUSABLE = 1e6      # 하천 위나 보호구역 안을 피하게 하는 벌점
 
@@ -27,6 +31,79 @@ class Stop:
     excess_grade: float    # 허용치를 넘는 기울기 (넘지 않으면 0)
     fixed: bool = False    # 사용자가 위치를 지정한 정거장
     radius: float = math.inf   # 승강장이 걸친 곡선의 최소 반경. 직선이면 inf
+    wanted: str | None = None  # 사용자가 고른 형식
+    mismatch: float = 0.0      # 고른 형식이 되기에 모자란 높이 (m). 지켰으면 0
+
+
+def kind_heights(kind: str, station) -> tuple[float, float]:
+    """형식을 고른 정거장이 지켜야 할 승강장 평균 (계획고 - 지반고)의 범위."""
+    return {UNDERGROUND: (-math.inf, -TUNNEL_DEPTH),
+            SURFACE: (-station.open_cut_depth, BRIDGE_HEIGHT),
+            ELEVATED: (BRIDGE_HEIGHT, math.inf)}[kind]
+
+
+def kind_shortfall(kind: str | None, height, water, station, margin: float = 0.0) -> np.ndarray:
+    """
+    고른 형식이 되기에 모자란 높이 (m). 고르지 않았거나 지켰으면 0.
+
+    Args:
+        water: 승강장이 수면에 걸리는지. 수면 위에는 지상 정거장을 둘 수 없다
+    """
+    height = np.asarray(height, dtype=float)
+    if kind is None:
+        return np.zeros_like(height)
+    low, high = kind_heights(kind, station)
+    short = np.maximum(np.maximum(low + margin - height, height - high + margin), 0.0)
+    if kind == SURFACE:
+        short = np.where(water, np.maximum(short, BRIDGE_HEIGHT), short)
+    return np.where(short > TOLERANCE, short, 0.0)
+
+
+def chosen_stops(length: float, station, fixed=()) -> list[tuple[float, str]]:
+    """형식을 고른 정거장의 [(승강장 중심 측점, 형식)]."""
+    half = station.platform_length / 2
+    centers = (half, *fixed, length - half)
+    return [(c, k) for c, k in zip(centers, station.kinds) if k is not None]
+
+
+def held_kinds(stations, design, ground, site: SiteSamples, station, fixed=()) -> np.ndarray | None:
+    """승강장 구간의 구조물을 고른 형식에 맞춘 구간별 형식. 정하지 않은 구간은 -1."""
+    chosen = chosen_stops(stations[-1], station, fixed)
+    if not chosen:
+        return None
+    sta = np.asarray(stations, dtype=float)
+    middle = (sta[:-1] + sta[1:]) / 2
+    dz = np.subtract(design, ground)
+    height = (dz[:-1] + dz[1:]) / 2
+    out = np.full(len(middle), -1)
+    for center, kind in chosen:
+        on = np.abs(middle - center) <= station.platform_length / 2
+        if on.any() and not kind_shortfall(kind, height[on].mean(), site.water[on].any(), station):
+            out[on] = {SURFACE: EARTH, ELEVATED: BRIDGE, UNDERGROUND: TUNNEL}[kind]
+    return out
+
+
+def terminal_heights(station, kind: str | None) -> tuple[float, float]:
+    """시종점 계획고의 (지반에서의 최저, 최고) 높이. 지상 높이로 고정했으면 둘이 같다."""
+    if kind is None and not station.underground_terminals:
+        return MIN_COVER, MIN_COVER
+    return -station.max_terminal_depth, (
+        MAX_ELEVATED_TERMINAL if kind == ELEVATED else MAX_TERMINAL_HEIGHT)
+
+
+def terminal_kinds(station) -> tuple[str | None, str | None]:
+    """시점과 종점에 고른 형식."""
+    return (station.kinds[0], station.kinds[-1]) if station.kinds else (None, None)
+
+
+def terminal_grounds(stations, ground, station) -> tuple[float, float]:
+    """시종점 높이의 기준 지반고. 형식을 골랐으면 급경사지의 끝점 대신 승강장 구간의 평균으로 잰다."""
+    s, g = np.asarray(stations, dtype=float), np.asarray(ground, dtype=float)
+    middle, mid_ground = (s[:-1] + s[1:]) / 2, (g[:-1] + g[1:]) / 2
+    first, last = terminal_kinds(station)
+    length = station.platform_length
+    return (float(g[0] if first is None else mid_ground[middle <= length].mean()),
+            float(g[-1] if last is None else mid_ground[middle >= s[-1] - length].mean()))
 
 
 def underground_cost(depth, station) -> np.ndarray:
@@ -125,29 +202,34 @@ def place_stops(stations, sections: Sections, costs, curves=(), fixed=()) -> lis
     radius = [platform_radius(a, b, curves) for a, b in zip(stations[:m - n + 1], stations[n:])]
     bend = np.array([curve_dislike(r, c) for r in radius])
 
+    water = sliding_window_view(sections.site.water, n).any(axis=1)
     unusable = sliding_window_view(
         sections.site.water | (sections.site.restricted > 0), n).any(axis=1)
     windows = stop_windows(stations[-1], c, fixed)
     step = float(np.median(sections.length))
     stops = []
+    kinds_left = iter(c.kinds)          # 시점, 지정 정거장, 종점 순
     for k in range(len(windows) + 2):
         pinned = False
         if k == 0:
-            i, name = 0, "시점"
+            wanted, i, name = next(kinds_left, None), 0, "시점"
         elif k == len(windows) + 1:
-            i, name = m - n, "종점"
+            wanted, i, name = next(kinds_left, None), m - n, "종점"
         else:
             low, high = windows[k - 1]
             pinned = low == high
+            wanted = next(kinds_left, None) if pinned else None
             off = np.abs(center - (low + high) / 2)
             # 지정 정거장은 측점 간격 안에서 승강장이 종곡선에 걸리지 않는 쪽으로 맞춘다
             near = np.flatnonzero(off <= max(off.min(), step if pinned else (high - low) / 2))
             score = (cost + land + excess * 1000 * c.grade_penalty + unusable * UNUSABLE + bend
+                     + kind_shortfall(wanted, height, water, c) * UNUSABLE
                      + off * 1e-3)[near]     # 조건이 같으면 가운데에 가까운 곳
             i, name = int(near[score.argmin()]), f"중간{k}"
+        mismatch = float(kind_shortfall(wanted, height[i], water[i], c))
+        kind = UNDERGROUND if under[i] else ELEVATED if elevated[i] else SURFACE
         stops.append(Stop(
-            name, float(center[i]),
-            UNDERGROUND if under[i] else ELEVATED if elevated[i] else SURFACE,
+            name, float(center[i]), kind if wanted is None or mismatch else wanted,
             float(height[i]), float(cost[i]) + (k in (0, len(windows) + 1)) * c.terminal_building,
-            float(land[i]), float(excess[i]), pinned, radius[i]))
+            float(land[i]), float(excess[i]), pinned, radius[i], wanted, mismatch))
     return stops

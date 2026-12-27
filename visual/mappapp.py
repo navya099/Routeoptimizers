@@ -14,7 +14,7 @@ from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolb
 import contextily as ctx
 
 from xref.utils.coordinate_utils import convert_coordinates
-from core.standards import DEFAULT_CLASS, class_names, load_standard
+from core.standards import DEFAULT_CLASS, STATION_KINDS, class_names, load_standard
 from gis.osm import OsmUnavailableError
 from gis.station_check import BAD, summary_lines
 from local.localentry import check_sites, run_main_process
@@ -31,6 +31,10 @@ def _setup_korean_font():
 
 
 _setup_korean_font()
+
+AUTO = "자동"
+KINDS_PER_ROW = 8
+
 
 def _check(request, required=True):
     start, end, options = request
@@ -106,6 +110,13 @@ class MapVisualizer(tk.Tk):
             side=tk.LEFT, padx=(10, 2))
         ttk.Button(control, text="지정 지우기", command=self.clear_vias).pack(side=tk.LEFT)
 
+        # 정거장 형식: 시점, 지정 정거장, 종점 순
+        self._kind_row = ttk.Frame(self)
+        self._kind_row.pack(side=tk.BOTTOM, fill=tk.X, before=self.canvas.get_tk_widget())
+        self._end_kinds = [tk.StringVar(value=AUTO), tk.StringVar(value=AUTO)]
+        self._via_kinds = []
+        self._show_kinds()
+
         #초기 포인트 지정
         self.start = 14135232.111179,4518422.053022 #서울
         self.end = 14149229.343401,4506939.479597 #수서
@@ -127,6 +138,21 @@ class MapVisualizer(tk.Tk):
         self._options["max_grade"].set(f"{standard.max_grade * 1000:g}")
         self._raise_station_count()
 
+    def _show_kinds(self):
+        """정거장마다 형식을 고르는 상자를 다시 놓는다."""
+        for widget in self._kind_row.winfo_children():
+            widget.destroy()
+        ttk.Label(self._kind_row, text="정거장 형식").grid(row=0, column=0, padx=5)
+        first, last = self._end_kinds
+        names = ["시점", *(f"지정 {k}" for k in range(1, len(self._via_kinds) + 1)), "종점"]
+        for i, (name, var) in enumerate(zip(names, (first, *self._via_kinds, last))):
+            row, column = divmod(i, KINDS_PER_ROW)
+            cell = ttk.Frame(self._kind_row)
+            cell.grid(row=row, column=column + 1, padx=4, pady=1, sticky=tk.W)
+            ttk.Label(cell, text=name).pack(side=tk.LEFT)
+            ttk.Combobox(cell, state="readonly", width=5, textvariable=var,
+                         values=[AUTO, *STATION_KINDS]).pack(side=tk.LEFT, padx=2)
+
     def _raise_station_count(self):
         """정거장 수를 시종점과 지정 정거장을 합한 수 이상으로 맞춘다."""
         count = self._options["station_count"]
@@ -139,6 +165,8 @@ class MapVisualizer(tk.Tk):
                 or self.toolbar.mode or self.dragging_index is not None):
             return
         self.vias.append((event.xdata, event.ydata))
+        self._via_kinds.append(tk.StringVar(value=AUTO))
+        self._show_kinds()
         self._raise_station_count()
         self._redraw_partial()
 
@@ -148,6 +176,8 @@ class MapVisualizer(tk.Tk):
             standard = load_standard(self._classes[self._class_box.get()])
             count.set(str(standard.costs.station.count))
         self.vias.clear()
+        self._via_kinds.clear()
+        self._show_kinds()
         self._redraw_partial()
 
     def _read_options(self) -> dict:
@@ -168,7 +198,10 @@ class MapVisualizer(tk.Tk):
             return None
         start, end, *vias = [(lat, lon) for lon, lat in (
             convert_coordinates(p, 3857, 4326) for p in (self.start, self.end, *self.vias))]
-        return start, end, {"line_class": self._classes[self._class_box.get()], "vias": vias, **options}
+        first, last = self._end_kinds
+        kinds = [None if v.get() == AUTO else v.get() for v in (first, *self._via_kinds, last)]
+        return start, end, {"line_class": self._classes[self._class_box.get()], "vias": vias,
+                            "station_kinds": kinds, **options}
 
     def check(self):
         """정거장 부지만 점검한다."""

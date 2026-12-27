@@ -178,7 +178,7 @@ def _plan(entry, entries) -> str:
     marks = "".join('<circle class="warnmark" cx="{:.1f}" cy="{:.1f}" r="4" data-tip="{}"/>'.format(
         *xy(v["lat"], v["lon"]), html.escape(f'{v["kind"]}: {v["detail"]}')) for v in entry["위반구간"])
     stops = "".join('<circle class="stop" cx="{:.1f}" cy="{:.1f}" r="5" data-tip="{}"/>'.format(
-        *xy(s["lat"], s["lon"]), html.escape(f'{s["name"]} 정거장 ({s["kind"]}{", 지정" if s["fixed"] else ""})'))
+        *xy(s["lat"], s["lon"]), html.escape(f'{s["name"]} 정거장 ({s["kind"]}{", 지정" if s["fixed"] or s["wanted"] else ""})'))
         for s in entry["정거장목록"])
     return (f'<figure><svg viewBox="0 0 {size} {size}" class="plan" role="img" '
             f'aria-label="대안 {entry["ID"]} 평면">{others}{line(entry, "main")}{stops}{marks}</svg>'
@@ -255,7 +255,9 @@ def _sites(sites) -> str:
         f'<td><span class="status {"ok" if s["verdict"] == GOOD else "warn"}">'
         f'{"✓" if s["verdict"] == GOOD else "⚠"} {s["verdict"]}</span></td>'
         f'<td>{html.escape(". ".join(s["notes"])) or "-"}</td>'
-        + "".join(f'<td class="num">{form_text(f)}</td>' for f in s["forms"]) + "</tr>"
+        + "".join(
+            f'<td class="num">{f"<b>{form_text(f)} (지정)</b>" if f["kind"] == s["wanted"] else form_text(f)}</td>'
+            for f in s["forms"]) + "</tr>"
         for s in sites)
     return ('<h2>정거장 부지 점검</h2><div class="scroll"><table class="list"><thead><tr><th class="num">정거장</th>'
             '<th>판정</th><th>내용</th><th colspan="3">형식별 공사비 + 건물 보상비</th></tr></thead>'

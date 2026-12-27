@@ -196,23 +196,31 @@ def river_excess(on_river, length, site: SiteSamples, costs) -> list[tuple[int, 
     return out
 
 
-def build_sections(stations, design, ground, site: SiteSamples, costs) -> Sections:
-    """짧은 구조물을 정리한 구간별 형식."""
+def build_sections(stations, design, ground, site: SiteSamples, costs, held=None) -> Sections:
+    """
+    짧은 구조물을 정리한 구간별 형식.
+
+    Args:
+        held: 형식을 고른 정거장의 구간별 형식 (core.stops.held_kinds). 정하지 않은 구간은 -1
+    """
     length = np.diff(stations)
     dz = np.subtract(design, ground)
     height = (dz[:-1] + dz[1:]) / 2
 
     kind = classify(length, height, site, costs)
+    chosen = np.zeros(len(kind), bool) if held is None else held >= 0
+    if held is not None:
+        kind = np.where(chosen, held, kind)
     deep = height <= -TUNNEL_DEPTH
 
     # 터널 사이에 짧게 낀 깎기는 이어서 터널로
     pieces = runs(kind)
     for (before, *_), (k, i, j), (after, *_) in zip(pieces, pieces[1:], pieces[2:]):
-        if (k == EARTH and before == after == TUNNEL and deep[i:j].all()
+        if (k == EARTH and not chosen[i:j].any() and before == after == TUNNEL and deep[i:j].all()
                 and length[i:j].sum() < MIN_STRUCTURE_LENGTH):
             kind[i:j] = TUNNEL
     for k, i, j in runs(kind):
-        if (k != EARTH and not site.water[i:j].any()
+        if (k != EARTH and not site.water[i:j].any() and not chosen[i:j].any()
                 and length[i:j].sum() < MIN_STRUCTURE_LENGTH):
             kind[i:j] = EARTH
     design = np.asarray(design, dtype=float)

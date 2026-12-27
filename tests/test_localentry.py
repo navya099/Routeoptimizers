@@ -4,8 +4,6 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from shapely import LineString
-
 from ga.candidate import Candidate
 from gis.osm import OsmUnavailableError
 from local.localentry import ProcessResult, compute, load_site
@@ -17,7 +15,7 @@ class TestCompute(unittest.TestCase):
     @patch("local.localentry.format_top10")
     def test_compute_returns_process_result(self, mock_format, mock_run, _):
         """compute 가 ProcessResult 반환, 파일 I/O 없음."""
-        raw = [Candidate(LineString(), [])]
+        raw = [Candidate(None)]
         mock_run.return_value = raw
         mock_format.return_value = [{"ID": 0, "fitness": 75.0}]
 
@@ -83,8 +81,8 @@ class TestOutputs(unittest.TestCase):
         """결과 있으면 BVE 호출."""
         from local.localentry import run_bve
 
-        infeasible = Candidate(LineString(), [])
-        best = Candidate(LineString(), [], route="route")
+        infeasible = Candidate(None)
+        best = Candidate(None, route="route")
         run_bve([infeasible, best])
         mock_bve.assert_called_once_with("route")
 

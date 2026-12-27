@@ -3,21 +3,20 @@
 import logging
 import math
 
+import numpy as np
 from myalignment.alignment import Alignment
 from myalignment.exception.alignment_error import AlignmentError
 from myalignment.profile import Profile, ProfileType
 
 from core.costs import load_costs
 from core.curveadjuster import adjust_radii
-from core.profilecreator import ProfileCreator
+from core.profilecreator import create_profile, ground_vip_stations
 from core.route import Route
 from core.sections import SiteSamples, build_sections, to_structures
 from xref.srtm30 import SrtmDEM30
 from xref.utils.coordinate_utils import convert_coordinates
 
 logger = logging.getLogger(__name__)
-
-MIN_VIP_DISTANCE = 1000
 
 
 class RouteBuilder:
@@ -32,11 +31,12 @@ class RouteBuilder:
         self.site = site
         self.costs = costs or load_costs()
 
-    def build(self, ip_coords, radii) -> Route | None:
+    def build(self, ip_coords, radii, vips=None) -> Route | None:
         """
         Args:
             ip_coords: BP, IP..., EP 의 TM 좌표
             radii: 중간 IP 별 희망 반경 (겹치면 줄어든다)
+            vips: (진행도, 계획고) 목록. 생략하면 지반을 따른다
         Returns:
             곡선을 배치할 수 없는 IP 배열이면 None
         """
@@ -50,31 +50,36 @@ class RouteBuilder:
         wgs_coords = convert_coordinates(tm_coords, 5186, 4326)
         ground = self.dem.get_elevations(wgs_coords)
 
-        pc = ProfileCreator(list(zip(stations, ground)), min_cover=5.0, max_grade=0.035)
-        pc.generate_longitudinal(
-            num_points=max(1, int(stations[-1] / MIN_VIP_DISTANCE)),
-            min_distance=MIN_VIP_DISTANCE, chain=self.chain,
-        )
+        if vips is None:
+            vip_stations, vip_elevs = ground_vip_stations(stations[-1]), None
+        else:
+            # 노선이 잠시 되돌아가는 곳에서도 진행도가 줄지 않게 한다
+            along = np.maximum.accumulate(progress(tm_coords, ip_coords[0], ip_coords[-1]))
+            where, vip_elevs = np.array(vips, dtype=float).reshape(-1, 2).T
+            vip_stations = np.interp(where, along, stations)
+        vip_stations, vip_elevs = create_profile(stations, ground, vip_stations, vip_elevs)
+        design = np.interp(stations, vip_stations, vip_elevs).tolist()
+
         if self.site is None:
             samples, crossings = SiteSamples.empty(len(stations) - 1), []
         else:
             samples = self.site.sample(tm_coords, self.costs.building.assumed_coverage)
             crossings = self.site.crossings(tm_coords)
-        sections = build_sections(stations, pc.els, ground, samples, self.costs)
+        sections = build_sections(stations, design, ground, samples, self.costs)
 
         alignment = Alignment(
             name=alignment.name,
             entities=alignment.entities,
+            # 지반 종단은 점이 많아 평가마다 만들지 않는다 (Route.alignment_with_ground)
             profiles=(
-                Profile.from_points(pc.gl, name="EG", profile_type=ProfileType.EG),
-                Profile.from_pvis(pc.profile, name="FG", profile_type=ProfileType.FG),
+                Profile.from_pvis(list(zip(vip_stations.tolist(), vip_elevs.tolist())), name="FG", profile_type=ProfileType.FG),
             ),
             structures=to_structures(stations, sections.kind),
         )
         return Route(
             alignment=alignment, stations=stations,
             tm_coords=tm_coords, wgs_coords=wgs_coords,
-            ground_elevs=ground, design_elevs=pc.els,
+            ground_elevs=ground, design_elevs=design,
             sections=sections, crossings=crossings,
         )
 
@@ -110,6 +115,13 @@ def drop_straight_ips(ip_coords, radii, tol: float = 1e-6):
             kept.append(ip)
             kept_radii.append(radius)
     return [*kept, end], kept_radii
+
+
+def progress(points, start, end) -> np.ndarray:
+    """시점→종점 축 위의 위치. 시점 0, 종점 1."""
+    p, a = np.asarray(points, dtype=float), np.asarray(start, dtype=float)
+    axis = np.asarray(end, dtype=float) - a
+    return (p - a) @ axis / (axis @ axis)
 
 
 def sample_stations(length: float, interval: float) -> list[float]:

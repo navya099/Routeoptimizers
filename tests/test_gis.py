@@ -90,7 +90,8 @@ def layers(pbf, tmp_path_factory):
 
 @pytest.fixture(scope="module")
 def result(layers):
-    route = RouteBuilder(FlatDem(), 50).build([(X0, Y0), (X0 + 10000, Y0)], [])
+    # 산 밑을 평평하게 지나는 종단
+    route = RouteBuilder(FlatDem(), 50).build([(X0, Y0), (X0 + 10000, Y0)], [], [(0.5, 55.0)])
     return route, analyze_route(route, layers)
 
 

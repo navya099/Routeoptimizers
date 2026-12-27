@@ -1,10 +1,11 @@
 # core/route.py
 """노선 하나. 기하는 MyAlignment 의 Alignment 가 전담한다."""
-from dataclasses import dataclass, field
+from bisect import bisect_right
+from dataclasses import dataclass, field, replace
 
-import numpy as np
 from myalignment.alignment import Alignment
 from myalignment.enitity.arc_entity import ArcEntity
+from myalignment.profile import Profile, ProfileType
 from myalignment.utils import CurveDirection
 
 from core.sections import Sections
@@ -27,7 +28,7 @@ class Curve:
 @dataclass(frozen=True)
 class Route:
     """
-    Alignment(평면, EG/FG 종단, 구조물)와 chain 간격 표본.
+    Alignment(평면, FG 종단, 구조물)와 chain 간격 표본.
 
     stations, tm_coords, wgs_coords, ground_elevs, design_elevs 는
     같은 인덱스가 같은 지점을 가리킨다.
@@ -41,8 +42,14 @@ class Route:
     sections: Sections
     crossings: list[tuple[float, str]] = field(default_factory=list)   # (측점, 단가 이름)
 
+    def alignment_with_ground(self) -> Alignment:
+        """지반 종단(EG)까지 갖춘 alignment. 외부로 내보낼 때 쓴다."""
+        ground = Profile.from_points(list(zip(self.stations, self.ground_elevs)),
+                                     name="EG", profile_type=ProfileType.EG)
+        return replace(self.alignment, profiles=(ground, *self.alignment.profiles))
+
     def section_kind_at(self, station: float) -> int:
-        i = np.searchsorted(self.stations, station, side="right") - 1
+        i = bisect_right(self.stations, station) - 1
         return int(self.sections.kind[min(max(i, 0), len(self.sections.kind) - 1)])
 
     @property

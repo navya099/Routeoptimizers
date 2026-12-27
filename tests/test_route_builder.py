@@ -26,9 +26,19 @@ def test_samples_share_index():
 
 def test_profiles_match_samples():
     route = RouteBuilder(FakeDem(), 50).build(IPS, [4000.0, 5000.0])
-    fg, eg = route.alignment.fg_profile, route.alignment.eg_profile
+    fg, eg = route.alignment.fg_profile, route.alignment_with_ground().eg_profile
     np.testing.assert_allclose([fg.elevation_at(s) for s in route.stations], route.design_elevs)
     np.testing.assert_allclose([eg.elevation_at(s) for s in route.stations], route.ground_elevs)
+
+
+def test_vips_are_placed_by_progress():
+    """종단 유전자는 시종점 축 위의 위치로 지정한다."""
+    end = (210000, 550000)
+    route = RouteBuilder(FakeDem(), 50).build(
+        [IPS[0], (205000, 552000), end], [3000.0], [(0.5, 90.0)])
+    sta, elev = route.pvis[1]
+    assert elev == pytest.approx(90)
+    assert route.alignment.point_at(sta).x == pytest.approx(205000, abs=1)
 
 
 def test_curve_stations():

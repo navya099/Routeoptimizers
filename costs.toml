@@ -41,7 +41,7 @@ relocation_per_m = 5.0  # [임시] 토공이 기존 도로 위에 놓이는 길�
 [constraint]            # 지켜야 할 조건. 위반은 비용이 아니라 벌점으로 더한다
 water_clearance = 5.0   # [임시] 교량 계획고 - 수면 최소 높이 (m)
 water_cover = 20.0      # [임시] 하저터널 최소 깊이 (m)
-water_penalty = 1.0     # 부족 높이 1m, 길이 1m 당
+water_penalty = 20.0    # 부족 높이 1m, 길이 1m 당
 max_skew_ratio = 1.5    # [임시] 하천 횡단 길이 / 하천 폭 의 한도. 넘으면 하천을 따라가는 것으로 본다
 free_water_length = 200.0     # [임시] 이 길이까지는 비스듬해도 허용 (m)
 along_river_penalty = 100.0   # 한도를 넘는 교량 1m 당

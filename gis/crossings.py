@@ -10,7 +10,7 @@ from core.route import Route
 from gis import osm
 
 CORRIDOR_HALF_WIDTH = 15.0   # 저촉 판정 폭 (노선 중심에서 한쪽, m)
-MERGE_DISTANCE = 60.0        # 상하행 분리 도로 등 같은 시설로 묶을 측점 간격 (m)
+MERGE_DISTANCE = 100.0       # 상하행 분리 도로 등 같은 시설로 묶을 측점 간격 (m)
 EARTHWORK = "토공"
 
 _LABELS = {
@@ -110,10 +110,16 @@ def _water_crossings(route, line, layers) -> list[Crossing]:
 
 
 def _line_crossings(route, line, layer, kind) -> list[Crossing]:
-    return [
-        _crossing(route, kind, cls, name, start, end)
-        for start, end, cls, name in _merge(_line_hits(line, layer), MERGE_DISTANCE, same_name=True)
-    ]
+    """도로/철도 횡단. 이름 있는 시설 곁의 이름 없는 램프, 측선은 그 시설로 본다."""
+    hits = _line_hits(line, layer)
+    named = _merge([h for h in hits if h[3]], MERGE_DISTANCE, same_name=True)
+    unnamed = _merge([
+        h for h in hits if not h[3] and not any(
+            h[0] - end <= MERGE_DISTANCE and start - h[1] <= MERGE_DISTANCE
+            for start, end, _, _ in named)
+    ], MERGE_DISTANCE)
+    return [_crossing(route, kind, cls, name, start, end)
+            for start, end, cls, name in named + unnamed]
 
 
 def _line_hits(line, layer) -> list[tuple]:
@@ -194,11 +200,11 @@ def _merge(spans, gap: float, same_name: bool = False) -> list[tuple]:
     """
     gap 이내로 이어지는 구간을 합친다. 속성은 이름이 있는 쪽, 긴 쪽을 우선한다.
 
-    same_name 이면 등급과 이름이 모두 같은 것끼리만 합친다.
+    same_name 이면 이름이 같은 것끼리만 합친다.
     """
     groups: dict = {}
     for span in spans:
-        groups.setdefault(span[2:] if same_name else None, []).append(span)
+        groups.setdefault(span[3] if same_name else None, []).append(span)
 
     out = []
     for members in groups.values():

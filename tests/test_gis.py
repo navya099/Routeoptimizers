@@ -55,6 +55,8 @@ def pbf(tmp_path_factory):
     # 상하행 분리 도로, 지하차도, 등급 외 도로
     way([(3000, -500), (3000, 500)], highway="motorway", name="고속도로")
     way([(3030, 500), (3030, -500)], highway="motorway", name="고속도로")
+    way([(3080, -500), (3080, 500)], highway="motorway_link")          # 본선 곁 램프
+    way([(3400, -500), (3400, 500)], highway="trunk_link")             # 떨어진 연결로
     way([(3500, -500), (3500, 500)], highway="primary", tunnel="yes", name="지하차도")
     way([(3600, -500), (3600, 500)], highway="footway")
     # 산 구간 철도
@@ -92,7 +94,7 @@ def result(layers):
 
 def test_layers(layers):
     assert {k: len(v) for k, v in layers.items()} == {
-        osm.WATER: 3, osm.RIVER: 2, osm.ROAD: 3, osm.RAIL: 1,
+        osm.WATER: 3, osm.RIVER: 2, osm.ROAD: 5, osm.RAIL: 1,
         osm.BUILDING: 3, osm.BUILTUP: 1, osm.PROTECTED: 1}
     assert len(layers["없는 레이어"]) == 0
 
@@ -103,7 +105,8 @@ def test_crossings(result):
     assert got == [
         ("하천/호수", "한강", 1150, 300),    # 수면 조각은 합치고 이름은 중심선에서
         ("하천", "실개천", 2000, 0),
-        ("도로", "고속도로", 3015, 30),       # 상하행은 하나로
+        ("도로", "고속도로", 3015, 30),       # 상하행은 하나로, 곁의 램프는 흡수
+        ("도로", "", 3400, 0),
         ("철도", "경부선", 6000, 0),
     ]
 

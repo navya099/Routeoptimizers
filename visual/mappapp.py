@@ -15,7 +15,9 @@ import contextily as ctx
 
 from xref.utils.coordinate_utils import convert_coordinates
 from core.standards import DEFAULT_CLASS, class_names, load_standard
-from local.localentry import run_main_process
+from gis.osm import OsmUnavailableError
+from gis.station_check import BAD, summary_lines
+from local.localentry import check_sites, run_main_process
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +31,20 @@ def _setup_korean_font():
 
 
 _setup_korean_font()
+
+def _check(request, required=True):
+    start, end, options = request
+    try:
+        return check_sites(start, end, **options)
+    except OsmUnavailableError:
+        if required:
+            raise
+        return None
+
+
+def _sites_text(sites) -> str:
+    return "\n\n".join("\n  ".join(summary_lines(s)) for s in sites)
+
 
 class MapVisualizer(tk.Tk):
     def __init__(self):
@@ -64,6 +80,8 @@ class MapVisualizer(tk.Tk):
 
         self._run_button = ttk.Button(control, text="실행", command=self.run)
         self._run_button.pack(side=tk.LEFT, padx=5)
+        self._check_button = ttk.Button(control, text="부지 점검", command=self.check)
+        self._check_button.pack(side=tk.LEFT)
 
         # 노선 등급. 대안은 모두 고른 등급의 기준으로 만든다
         self._classes = {f"{name} ({load_standard(name).speed}km/h)": name
@@ -138,58 +156,81 @@ class MapVisualizer(tk.Tk):
         kinds = {"station_count": int, "platform_length": float, "max_grade": float}
         return {key: kinds[key](v) if v else None for key, v in text.items()}
 
-    def run(self):
+    def _read_request(self):
+        """(시점, 종점, 설계 조건). 입력이 잘못되었으면 알리고 None. 위젯은 메인 스레드에서만 읽는다."""
         if not (self.start and self.end):
             messagebox.showwarning("경고", "시작점과 끝점을 먼저 선택하세요!")
-            return
-
-        start_lonlat = convert_coordinates(self.start, 3857, 4326)
-        end_lonlat = convert_coordinates(self.end, 3857, 4326)
-        start = (start_lonlat[1], start_lonlat[0])
-        end = (end_lonlat[1], end_lonlat[0])
-
-        vias = [(lat, lon) for lon, lat in
-                (convert_coordinates(v, 3857, 4326) for v in self.vias)]
-        line_class = self._classes[self._class_box.get()]   # 위젯은 메인 스레드에서만 읽는다
+            return None
         try:
             options = self._read_options()
         except ValueError:
             messagebox.showwarning("경고", "정거장 수는 정수, 승강장 길이와 최급기울기는 숫자로 입력하세요!")
+            return None
+        start, end, *vias = [(lat, lon) for lon, lat in (
+            convert_coordinates(p, 3857, 4326) for p in (self.start, self.end, *self.vias))]
+        return start, end, {"line_class": self._classes[self._class_box.get()], "vias": vias, **options}
+
+    def check(self):
+        """정거장 부지만 점검한다."""
+        request = self._read_request()
+        if request:
+            self._background(lambda: _check(request), self._show_check)
+
+    def _show_check(self, sites):
+        messagebox.showinfo("정거장 부지 점검", _sites_text(sites))
+
+    def run(self):
+        """부지를 점검한 뒤 탐색한다. 정거장을 둘 수 없는 자리가 있으면 먼저 묻는다."""
+        request = self._read_request()
+        if not request:
             return
+
+        def checked(sites):
+            bad = [s for s in sites or [] if s["verdict"] == BAD]
+            if bad and not messagebox.askyesno(
+                    "정거장 부지 점검", f"{_sites_text(bad)}\n\n그대로 계산할까요?"):
+                return
+            start, end, options = request
+            self._background(
+                lambda: run_main_process(start, end, n_candidates=30, n_generations=50,
+                                         top_n=10, chain=25, **options),
+                lambda _: messagebox.showinfo("정보", "모든 작업이 성공적으로 완료됐습니다."))
+
+        # OSM 자료 없이도 지형만으로 계산할 수 있다
+        self._background(lambda: _check(request, required=False), checked)
+
+    def _background(self, work, done):
+        """work 를 다른 스레드에서 돌리고, 끝나면 메인 스레드에서 done(결과)을 부른다."""
         self._set_busy(True)
         self._result_queue = Queue()
 
         def worker():
             try:
-                top = run_main_process(
-                    start, end,
-                    n_candidates=30, n_generations=50, top_n=10, chain=25,
-                    line_class=line_class, vias=vias, **options,
-                )
-                self._result_queue.put(("ok", top))
+                self._result_queue.put((work(), None))
             except Exception as e:
-                logger.exception("run_main_process 실패")
-                self._result_queue.put(("err", e))
+                logger.exception("실행 실패")
+                self._result_queue.put((None, e))
 
         threading.Thread(target=worker, daemon=True).start()
-        self.after(100, self._poll_result)
+        self.after(100, self._poll_result, done)
 
-    def _poll_result(self):
+    def _poll_result(self, done):
         try:
-            status, payload = self._result_queue.get_nowait()
+            result, error = self._result_queue.get_nowait()
         except Empty:
-            self.after(100, self._poll_result)
+            self.after(100, self._poll_result, done)
             return
 
         self._set_busy(False)
-        if status == "ok":
-            messagebox.showinfo("정보", "모든 작업이 성공적으로 완료됐습니다.")
+        if error is None:
+            done(result)
         else:
-            messagebox.showerror("실행 실패", str(payload))
+            messagebox.showerror("실행 실패", str(error))
 
     def _set_busy(self, busy: bool):
         if hasattr(self, "_run_button"):
-            self._run_button.config(state=tk.DISABLED if busy else tk.NORMAL)
+            for button in (self._run_button, self._check_button):
+                button.config(state=tk.DISABLED if busy else tk.NORMAL)
 
     def on_pick(self, event):
         # 시작점인지 확인

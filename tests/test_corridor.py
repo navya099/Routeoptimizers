@@ -69,6 +69,11 @@ def test_study_area_contains_margin():
     assert study_area(START, END) == (195800, 545800, 216200, 554200)
 
 
+def test_study_area_keeps_the_grid_in_place():
+    area = study_area(START, (START[0] + 1234.5, START[1] - 678.9))
+    assert all(v % 10 == 0 for v in area)
+
+
 class FakeRoute:
     def __init__(self, bulge):
         self.tm_coords = [START, (206000.0, 550000.0 + bulge), END]

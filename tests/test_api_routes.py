@@ -125,6 +125,17 @@ class TestApiRoutes(unittest.TestCase):
                 r = self.client.post("/api/compute", json={**body, "vias": wrong})
                 self.assertEqual(r.status_code, 400, wrong)
 
+    def test_check_stations(self):
+        body = {"start": [37.5, 127.0], "end": [37.6, 127.1], "vias": [[37.55, 127.05]]}
+        with patch("web.api_routes.check_sites", return_value=[{"name": "시점"}]) as mock_check:
+            r = self.client.post("/api/check-stations", json=body)
+            self.assertEqual(r.get_json(), {"sites": [{"name": "시점"}]})
+            self.assertEqual(mock_check.call_args.kwargs["vias"], [(37.55, 127.05)])
+            self.assertEqual(self.client.post("/api/check-stations", json={}).status_code, 400)
+        with patch("local.localentry.settings.osm_pbf", return_value=None):
+            r = self.client.post("/api/check-stations", json=body)
+            self.assertEqual((r.status_code, r.get_json()["error"]), (422, "osm_unavailable"))
+
     def test_compute_exception(self):
         with patch("web.api_routes.compute", side_effect=RuntimeError("boom")):
             r = self.client.post("/api/compute", json={

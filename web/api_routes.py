@@ -5,7 +5,7 @@ import math
 
 from flask import Blueprint, jsonify, request
 
-from local.localentry import compute
+from local.localentry import check_sites, compute
 from core.standards import DEFAULT_CLASS, OptionError, class_names, load_standard
 from gis.osm import OsmUnavailableError
 from out.comparison_report import render_comparison_report
@@ -65,47 +65,75 @@ def _parse_option(data, name: str, kind) -> float | None:
     return kind(number)
 
 
-@api.route("/compute", methods=["POST"])
-def compute_route():
-    data = request.get_json(silent=True)
+def _parse_design(data) -> tuple[tuple, tuple, dict]:
+    """요청 본문 → (시점, 종점, 설계 조건). 잘못되었으면 ValueError."""
     if not isinstance(data, dict):
-        return _error("JSON body required")
-
-    start = data.get("start")
-    end = data.get("end")
-    if start is None or end is None:
-        return _error("'start' and 'end' are required")
-
-    try:
-        name = "start"
-        start = _parse_coord(start)
-        name = "end"
-        end = _parse_coord(end)
-    except ValueError as e:
-        return _error(f"'{name}' {e}")
+        raise ValueError("JSON body required")
+    if data.get("start") is None or data.get("end") is None:
+        raise ValueError("'start' and 'end' are required")
+    ends = []
+    for name in ("start", "end"):
+        try:
+            ends.append(_parse_coord(data[name]))
+        except ValueError as e:
+            raise ValueError(f"'{name}' {e}") from None
+    start, end = ends
     if start == end:
-        return _error("'start' and 'end' must differ")
+        raise ValueError("'start' and 'end' must differ")
 
     vias = data.get("vias") or []
     if not isinstance(vias, list) or len(vias) > MAX_VIAS:
-        return _error(f"'vias' must be a list of up to {MAX_VIAS} [lat, lon]")
+        raise ValueError(f"'vias' must be a list of up to {MAX_VIAS} [lat, lon]")
     try:
         vias = [_parse_coord(v) for v in vias]
     except ValueError as e:
-        return _error(f"each of 'vias' {e}")
+        raise ValueError(f"each of 'vias' {e}") from None
 
     line_class = data.get("line_class", DEFAULT_CLASS)
     if line_class not in class_names():
-        return _error(f"'line_class' must be one of {', '.join(class_names())}")
+        raise ValueError(f"'line_class' must be one of {', '.join(class_names())}")
+    return start, end, {
+        "line_class": line_class,
+        "vias": vias,
+        "station_count": _parse_option(data, "station_count", int),
+        "platform_length": _parse_option(data, "platform_length", float),
+        "max_grade": _parse_option(data, "max_grade", float),
+    }
 
+
+def _run(work):
+    """(결과, None) 또는 (None, 오류 응답)."""
     try:
-        options = {
-            "line_class": line_class,
-            "vias": vias,
-            "station_count": _parse_option(data, "station_count", int),
-            "platform_length": _parse_option(data, "platform_length", float),
-            "max_grade": _parse_option(data, "max_grade", float),
-        }
+        return work(), None
+    except OptionError as e:
+        return None, _error(str(e), code="bad_option")
+    except DemCoverageError:
+        logger.exception("DEM 없음")   # 폴더 경로는 응답에 노출하지 않음
+        return None, _error("노선 범위의 DEM 데이터가 없습니다", 422, "dem_unavailable")
+    except OsmUnavailableError:
+        logger.exception("OSM 없음")
+        return None, _error("OSM pbf 파일을 읽을 수 없습니다", 422, "osm_unavailable")
+    except Exception:
+        logger.exception("계산 실패")
+        return None, (jsonify(error="internal_error"), 500)
+
+
+@api.route("/check-stations", methods=["POST"])
+def check_stations_route():
+    """탐색 전에 시점, 지정 정거장, 종점의 부지를 점검한다."""
+    try:
+        start, end, options = _parse_design(request.get_json(silent=True))
+    except ValueError as e:
+        return _error(str(e))
+    sites, error = _run(lambda: check_sites(start, end, **options))
+    return error or jsonify(sites=sites)
+
+
+@api.route("/compute", methods=["POST"])
+def compute_route():
+    data = request.get_json(silent=True)
+    try:
+        start, end, options = _parse_design(data)
     except ValueError as e:
         return _error(str(e))
 
@@ -128,26 +156,17 @@ def compute_route():
         options, start, end, n_candidates, n_generations, chain,
     )
 
-    try:
-        result = compute(
-            start=start, end=end,
-            n_candidates=n_candidates,
-            n_generations=n_generations,
-            top_n=top_n,
-            chain=chain,
-            **options,
-        )
-    except OptionError as e:
-        return _error(str(e), code="bad_option")
-    except DemCoverageError:
-        logger.exception("DEM 없음")   # 폴더 경로는 응답에 노출하지 않음
-        return _error("노선 범위의 DEM 데이터가 없습니다", 422, "dem_unavailable")
-    except OsmUnavailableError:
-        logger.exception("OSM 없음")
-        return _error("OSM pbf 파일을 읽을 수 없습니다", 422, "osm_unavailable")
-    except Exception:
-        logger.exception("compute 실패")
-        return jsonify(error="internal_error"), 500
+    result, error = _run(lambda: compute(
+        start=start, end=end,
+        n_candidates=n_candidates,
+        n_generations=n_generations,
+        top_n=top_n,
+        chain=chain,
+        **options,
+    ))
+    if error:
+        return error
 
-    report = render_comparison_report(result.top, start, end, vias) if result.top else None
+    report = (render_comparison_report(result.top, start, end, options["vias"], result.sites)
+              if result.top else None)
     return jsonify(result=result.top, report=report)

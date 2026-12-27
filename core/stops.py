@@ -21,6 +21,14 @@ class Stop:
     excess_grade: float    # 허용치를 넘는 기울기 (넘지 않으면 0)
 
 
+def underground_cost(depth, station) -> np.ndarray:
+    """깊이별 지하정거장 공사비. 표의 범위를 넘으면 마지막 기울기로 늘린다."""
+    x, y = station.underground_depths, station.underground
+    slope = (y[-1] - y[-2]) / (x[-1] - x[-2])
+    structure = np.interp(depth, x, y) + np.maximum(np.asarray(depth) - x[-1], 0.0) * slope
+    return structure + station.underground_area * station.underground_building_per_m2
+
+
 def place_stops(stations, sections: Sections, costs) -> list[Stop]:
     """
     시점, 종점과 그 사이 중간 정거장을 둔다.
@@ -39,12 +47,14 @@ def place_stops(stations, sections: Sections, costs) -> list[Stop]:
     kinds = sliding_window_view(sections.kind, n)
     under = (kinds == TUNNEL).any(axis=1) | (height < -c.open_cut_depth)
     elevated = ~under & (kinds == BRIDGE).any(axis=1)
-    cost = (c.cost + elevated * c.elevated_extra
-            + under * (c.underground_extra + np.maximum(-height, 0.0) * c.per_depth_m))
+    urban = sliding_window_view(sections.site.urban, n).mean(axis=1) > 0.5
+    cost = np.select(
+        [under, elevated],
+        [underground_cost(-height, c), np.asarray(c.elevated)[urban.astype(int)] + c.elevated_building],
+        np.asarray(c.surface)[urban.astype(int)] + c.surface_building)
     land = sliding_window_view(
         building_cost(sections.length, c.half_width, sections.site, costs)
         - building_cost(sections.length, BRIDGE_HALF_WIDTH, sections.site, costs), n).sum(axis=1)
-    land = land * np.where(under, costs.building.shallow_tunnel_ratio, 1.0)
     center = (stations[:m - n + 1] + stations[n:]) / 2
 
     unusable = sliding_window_view(

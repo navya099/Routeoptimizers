@@ -20,7 +20,7 @@ import shapely
 
 logger = logging.getLogger(__name__)
 
-CACHE_VERSION = 3
+CACHE_VERSION = 4
 CACHE_GRID = 0.1    # 도. 캐시 범위를 이 격자에 맞춰 넓혀 시종점을 조금 옮겨도 재사용
 
 # 레이어 이름
@@ -30,6 +30,7 @@ ROAD = "road"
 RAIL = "rail"
 BUILDING = "building"
 BUILTUP = "builtup"        # 주거/상업/공업 용지
+STATION = "station"        # 철도역 (점)
 PROTECTED = "protected"    # 보호구역, 군사시설
 
 ROAD_CLASSES = ("motorway", "trunk", "primary", "secondary", "tertiary")
@@ -53,6 +54,13 @@ def classify_line(tags) -> tuple[str, str] | None:
         return RAIL, tags["railway"]
     if tags.get("waterway") in RIVER_CLASSES:
         return RIVER, tags["waterway"]
+    return None
+
+
+def classify_node(tags) -> tuple[str, str] | None:
+    """점 객체 → (레이어, 등급)."""
+    if tags.get("railway") in ("station", "halt", "stop") and tags.get("name"):
+        return STATION, tags["railway"]
     return None
 
 
@@ -178,7 +186,12 @@ def _extract(pbf: Path, bounds) -> dict[str, list[tuple]]:
     broken = 0
     for obj in fp:
         try:
-            if obj.is_way():
+            if obj.is_node():
+                kind = classify_node(obj.tags)
+                if kind is None or not _overlaps((obj.lon, obj.lat) * 2, bounds):
+                    continue
+                geometry = wkb.create_point(obj)
+            elif obj.is_way():
                 kind = classify_line(obj.tags)
                 if kind is None or not _overlaps(_way_bounds(obj), bounds):
                     continue

@@ -6,6 +6,7 @@ import numpy as np
 import osmium
 import pyproj
 import pytest
+import shapely
 from osmium.osm import mutable as m
 from shapely import LineString
 
@@ -14,7 +15,8 @@ from core.route_builder import RouteBuilder
 from gis import osm
 from gis.crossings import _merge, analyze_route
 from gis.site import SiteMap
-from gis.underground import UndergroundMap
+from gis.subway_depth import MeasuredLine, average_depths, line_number, normalize, station_depths
+from gis.underground import UndergroundMap, facility_points
 
 X0, Y0 = 200000, 550000      # 노선 시점. 동쪽으로 10km 직선
 TO_TM = pyproj.Transformer.from_crs(4326, 5186, always_xy=True).transform
@@ -218,12 +220,25 @@ class TestUndergroundMap:
         return UndergroundMap(layers, dem, self.DEPTHS, 0, 1000, (100, 100), 10)
 
     def test_depth_by_line(self):
-        m_ = self.build(LevelDem(), osm.RAIL, ("서울지하철 5호선", [(0, 500), (1000, 500)]),
+        m_ = self.build(LevelDem(), osm.RAIL, ("수도권광역급행철도에이선", [(0, 500), (1000, 500)]),
                         ("이름 모를 선", [(500, 0), (500, 1000)]))
         low, high = m_.lookup(np.array([50, 10, 50, 10]), np.array([10, 50, 50, 10]))
-        assert low[:3] == pytest.approx([27.4, 30, 27.4], abs=0.01)
-        assert high[:3] == pytest.approx([27.4, 30, 30], abs=0.01)    # 교차 지점은 둘 다
+        assert low[:3] == pytest.approx([5, 30, 5], abs=0.01)
+        assert high[:3] == pytest.approx([5, 30, 30], abs=0.01)    # 교차 지점은 둘 다
         assert np.isinf(low[3]) and np.isinf(high[3])                 # 시설 없음
+
+    def test_measured_depth_between_stations(self):
+        """실측 역(광화문 25.53m, 종로3가 31.3m) 사이는 보간하고, 역에서 멀면 노선 평균."""
+        line = LineString([(0, 0), (6000, 0)])
+        layer = osm.Layer(np.array([line]), ["subway"], ["서울지하철 5호선"], np.array([True]))
+        stations = osm.Layer(shapely.points([(0, 50), (1000, -50), (1000, 9000)]), ["station"] * 3,
+                             ["광화문", "종로3가역", "종로3가"], np.zeros(3, bool))
+        xy, z = facility_points(layer, stations, LevelDem(), 20, {})
+        at = lambda x: z[np.abs(xy[:, 0] - x).argmin()]
+        assert at(0) == pytest.approx(50 - 25.53, abs=0.3)
+        assert at(500) == pytest.approx(50 - (25.53 + 31.3) / 2, abs=0.1)
+        assert at(1000) == pytest.approx(50 - 31.3, abs=0.3)
+        assert at(5000) == pytest.approx(50 - average_depths()[5])
 
     def test_surface_facility_is_not_included(self):
         m_ = self.build(LevelDem(), osm.RAIL, ("a", [(0, 500), (1000, 500)]), underground=False)
@@ -236,6 +251,21 @@ class TestUndergroundMap:
                         ("터널", [(450, 500), (1000, 500)]))
         _, high = m_.lookup(np.full(3, 50), np.array([10, 50, 90]))
         assert high.max() <= 51
+
+
+def test_measured_line_on_slope():
+    """지반이 솟은 곳에서는 높이 보간(30)과 깊이 보간(80 - 20)의 가운데."""
+    line = MeasuredLine(np.array([[0.0, 0], [1000, 0]]), np.array([50.0, 50]), np.array([20.0, 20]))
+    z = line.elevation_at(np.array([[0.0, 0], [500, 0], [9000, 0]]), np.array([50.0, 80, 50]))
+    np.testing.assert_allclose(z, [30, 45, np.nan])
+
+
+def test_station_names():
+    assert [normalize(n) for n in ("서울역", "서울역 (1호선)", "DMC", "종로 3가")] == [
+        "서울", "서울", "디지털미디어시티", "종로3가"]
+    assert line_number("서울지하철 7호선") == 7 and line_number("하남선") == 5
+    assert line_number("인천 도시철도 1호선") is None
+    assert station_depths()[8]["산성"] == 55.79 and station_depths()[2]["뚝섬"] == 0
 
 
 @pytest.mark.parametrize("tunnel, expected", [
@@ -268,6 +298,11 @@ class TestSiteMap:
         assert s.building[80].sum() > 0 and s.building[80][:4].sum() == 0
         # 건물이 입력되지 않은 아파트단지는 가정 건폐율
         assert s.building[165] == pytest.approx(np.full(9, 0.2))
+
+    def test_urban(self, samples):
+        """아파트단지(8000~8600) 안은 도시부, 들판은 일반부."""
+        _, s, _ = samples
+        assert s.urban[165] and not s.urban[60]
 
     def test_restricted_includes_outside(self, samples):
         _, s, _ = samples

@@ -61,7 +61,7 @@ def test_hard_penalty(route):
 def test_straight_earthwork_is_the_baseline():
     r = evaluate()
     assert r.fitness == pytest.approx(100)
-    assert r.cost == pytest.approx(10 * (8620 + 978 + 461 + 601 + 466) + 3 * 63973)
+    assert r.cost == pytest.approx(10 * (10500 + 2910 + 5080 + 1160 + 2240) + 3 * (11300 + 6580))
     assert r.violations == {}
 
 
@@ -76,7 +76,7 @@ def test_deep_mountain_tunnel_is_valid():
     """산 밑 300m 를 지나는 터널은 탈락이 아니라 터널비로 평가."""
     r = evaluate(np.where((np.arange(N + 1) > 20) & (np.arange(N + 1) < 60), -300.0, 0.0))
     assert r.fitness > 50 and r.violations == {}
-    assert r.breakdown["터널"] == pytest.approx(4.0 * 15784)
+    assert r.breakdown["터널"] == pytest.approx(4.0 * 19200 + 2 * 6600)    # 환기구 2개소
 
 
 def test_deep_open_cut_only_when_cheaper():
@@ -84,7 +84,35 @@ def test_deep_open_cut_only_when_cheaper():
     assert (make_route(-40.0).sections.kind == TUNNEL).all()
     # 같은 깎기라도 건물이 있으면 터널
     built = site(building=np.full((N, len(OFFSETS)), 0.3))
-    assert (make_route(-13.0, built).sections.kind == TUNNEL).all()
+    assert (make_route(-18.0, built).sections.kind == TUNNEL).all()
+
+
+def test_shallow_tunnel_is_priced_as_box():
+    """얕은 터널은 개착 BOX, 깊으면 NATM."""
+    built = site(building=np.full((N, len(OFFSETS)), 0.3))
+    box, natm = evaluate(-18.0, built), evaluate(-25.0, built)
+    assert box.breakdown["터널"] == pytest.approx(10 * 82700)
+    assert natm.breakdown["터널"] == pytest.approx(10 * 19200 + 6 * 6600)
+
+
+def test_urban_prices():
+    urban = site(urban=np.ones(N, bool))
+    for height, item, price in ((0.0, "토공", 13300), (20.0, "교량", 41200)):
+        assert evaluate(height, urban).breakdown[item] == pytest.approx(10 * price)
+    assert evaluate(-30.0, urban).breakdown["터널"] == pytest.approx(10 * 25300 + 6 * 6600)
+
+
+def test_cut_and_fill_have_different_prices():
+    volume = (12 * 11.5 + 1.5 * 11.5 ** 2) - (12 * 10 + 1.5 * 100)
+    base = 10 * 10500
+    assert evaluate(-11.5).breakdown["토공"] == pytest.approx(base + 10000 * volume * 0.018)
+    assert evaluate(11.5).breakdown["토공"] == pytest.approx(base + 10000 * volume * 0.024)
+
+
+def test_short_cut_between_tunnels_is_tunnel():
+    building = np.full((N, len(OFFSETS)), 0.3)
+    building[50] = 0                      # 건물이 없는 100m
+    assert (make_route(-18.0, site(building=building)).sections.kind == TUNNEL).all()
 
 
 def test_high_fill_is_bridge():
@@ -118,15 +146,14 @@ def test_building_compensation_by_structure():
         r = evaluate(height, site(building=np.full((N, len(OFFSETS)), 0.2)))
         return r.breakdown["건물보상"] - sum(s.compensation for s in r.stops)    # 정거장 부지 제외
 
-    assert pay(0.0) == pytest.approx(10000 * 11.0 * 0.2 * 10)      # 노반 폭
+    assert pay(0.0) == pytest.approx(10000 * 12.0 * 0.2 * 10)      # 노반 폭
     assert pay(20.0) == pytest.approx(10000 * 16.0 * 0.2 * 10)     # 교량 폭
-    assert pay(-15.0) == pytest.approx(10000 * 16.0 * 0.2 * 10 * 0.3)   # 얕은 터널
-    assert pay(-40.0) == pytest.approx(0)
+    assert pay(-40.0) == pytest.approx(10000 * 16.0 * 0.2 * 10 * 0.02)   # 지하보상
 
 
 def test_crossings_cost_only_on_earthwork():
     crossings = [(500.0, "motorway"), (10000.0, "waterway")]
-    assert evaluate(0.0, crossings=crossings).breakdown["입체교차"] == 5500
+    assert evaluate(0.0, crossings=crossings).breakdown["입체교차"] == 5600 + 500
     assert evaluate(20.0, crossings=crossings).breakdown["입체교차"] == 0
 
 

@@ -11,7 +11,7 @@ import numpy as np
 import shapely
 from rasterio.features import rasterize
 from rasterio.transform import from_origin
-from scipy.ndimage import distance_transform_edt
+from scipy.ndimage import distance_transform_edt, uniform_filter
 
 from core.costs import load_costs
 from core.sections import OFFSETS, SiteSamples
@@ -24,9 +24,11 @@ logger = logging.getLogger(__name__)
 
 CELL = 10.0
 ROAD_HALF_WIDTH = 8.0
+URBAN_WINDOW = 500.0        # 도시부 판정 범위 (m)
+URBAN_SHARE = 0.25          # 그 안의 시가지/건물 비율이 이보다 높으면 도시부
 SPARSE_COVERAGE = 0.05      # 건폐율이 이보다 낮은 시가지는 건물이 누락된 것으로 본다
 
-_BUILDING, _ASSUMED, _WATER, _RESTRICTED, _ROAD = 1, 2, 4, 8, 16
+_BUILDING, _ASSUMED, _WATER, _RESTRICTED, _ROAD, _URBAN = 1, 2, 4, 8, 16, 32
 
 
 class SiteMap:
@@ -57,11 +59,21 @@ class SiteMap:
                     geometries, out_shape=self.shape, default_value=bit, dtype=np.uint8,
                     transform=from_origin(west, north, CELL, CELL))
 
+        self._mark_urban(from_origin(west, north, CELL, CELL))
         self.bank = distance_transform_edt(
             self.grid & _WATER, sampling=CELL).astype(np.float32)
 
         self.underground = UndergroundMap(
             layers, dem, (costs or load_costs()).underground, west, north, self.shape, CELL)
+
+    def _mark_urban(self, transform) -> None:
+        """시가지나 건물이 밀집한 곳을 도시부로 표시한다."""
+        dense = (self.grid & _BUILDING > 0).astype(np.float32)
+        builtup = self.layers[osm.BUILTUP].geometries
+        if len(builtup):
+            rasterize(builtup, out=dense, transform=transform, default_value=1)
+        share = uniform_filter(dense, size=round(URBAN_WINDOW / CELL), mode="nearest")
+        self.grid[share > URBAN_SHARE] |= _URBAN
 
     @classmethod
     def around(cls, pbf, start, end, dem) -> "SiteMap":
@@ -101,6 +113,7 @@ class SiteMap:
             water=(on_line & _WATER).any(axis=1),
             restricted=((on_line & _RESTRICTED) > 0).mean(axis=1),
             bank=self.bank[row[:, :, middle], col[:, :, middle]].max(axis=1),
+            urban=((on_line & _URBAN) > 0).mean(axis=1) > 0.5,
             road=((on_line & _ROAD) > 0).mean(axis=1),
             existing_low=low.min(axis=1), existing_high=high.max(axis=1),
             building=building.mean(axis=1),

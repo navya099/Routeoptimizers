@@ -3,7 +3,7 @@
 총사업비 평가.
 
 적합도 = 100 x 기준 사업비 / (총사업비 + 벌점).
-기준은 시점과 종점을 잇는 직선 토공 노선이라 세대가 바뀌어도 점수를 비교할 수 있다.
+기준은 시점과 종점을 잇는 일반부 직선 토공 노선이라 세대가 바뀌어도 점수를 비교할 수 있다.
 """
 import math
 from dataclasses import dataclass, field
@@ -15,7 +15,8 @@ from core.route import Route
 from core.stops import Stop, place_stops
 from core.sections import (
     BRIDGE, BRIDGE_HALF_WIDTH, EARTH, TUNNEL,
-    building_cost, earthwork_cost, earthwork_half_width, runs,
+    bridge_cost, building_cost, earthwork_cost, earthwork_half_width, is_box, runs,
+    tunnel_compensation, tunnel_cost,
 )
 
 HARD_PENALTY = -1e6
@@ -56,35 +57,38 @@ class Evaluator:
         return route.alignment.max_abs_grade > self.max_grade + 1e-6
 
     def _track_per_km(self) -> float:
-        p = self.costs.per_km
-        return p.rail + p.electric + p.signal + p.communication
+        return sum(vars(self.costs.track).values())
 
     def _baseline(self, route: Route) -> float:
         km = math.dist(route.tm_coords[0], route.tm_coords[-1]) / 1000
         station = self.costs.station
-        return km * (self.costs.per_km.earthwork + self._track_per_km()) + station.cost * station.count
+        return (km * (self.costs.per_km.earthwork[0] + self._track_per_km())
+                + station.count * (station.surface[0] + station.surface_building))
 
     def _breakdown(self, route: Route, stops) -> dict[str, float]:
         c, s = self.costs, route.sections
         earth, bridge, tunnel = (s.kind == k for k in (EARTH, BRIDGE, TUNNEL))
+        box = tunnel & is_box(s.height, c)
 
         half_width = np.where(earth, earthwork_half_width(s.height, c), BRIDGE_HALF_WIDTH)
-        compensation = building_cost(s.length, half_width, s.site, c)
-        # 터널은 얕은 구간만 일부 보상
-        shallow = -s.height < c.building.shallow_tunnel_depth
-        compensation[tunnel] *= np.where(shallow[tunnel], c.building.shallow_tunnel_ratio, 0.0)
+        compensation = np.where(
+            tunnel, tunnel_compensation(s.length, s.height, s.site, c),
+            building_cost(s.length, half_width, s.site, c))
+        ventilation = sum(
+            s.length[i:j].sum() // c.tunnel.ventilation_spacing
+            for on, i, j in runs(tunnel & ~box) if on) * c.tunnel.ventilation
 
         return {k: float(v) for k, v in {
-            "토공": earthwork_cost(s.length, s.height, c)[earth].sum(),
-            "교량": s.length[bridge].sum() * c.per_km.bridge / 1000,
-            "터널": s.length[tunnel].sum() * c.per_km.tunnel / 1000,
+            "토공": earthwork_cost(s.length, s.height, s.site.urban, c)[earth].sum(),
+            "교량": bridge_cost(s.length, s.site, c)[bridge].sum(),
+            "터널": tunnel_cost(s.length, s.height, s.site.urban, c)[tunnel].sum() + ventilation,
             "궤도/시스템": route.alignment.length * self._track_per_km() / 1000,
             "정거장": sum(stop.cost for stop in stops),
             "건물보상": compensation.sum() + sum(stop.compensation for stop in stops),
             "입체교차": sum(
                 getattr(c.crossing, cls) for sta, cls in route.crossings
                 if route.section_kind_at(sta) == EARTH),
-            "도로이설": (s.length * s.site.road)[earth].sum() * c.road.relocation_per_m,
+            "도로이설": (s.length * s.site.road)[earth | box].sum() * c.road.relocation_per_m,
         }.items()}
 
     def _violations(self, route: Route, stops) -> tuple[float, dict[str, float]]:

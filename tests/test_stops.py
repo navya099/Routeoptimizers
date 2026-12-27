@@ -6,12 +6,12 @@ import pytest
 
 from core.costs import load_costs
 from core.sections import SiteSamples, build_sections
-from core.stops import place_stops
+from core.stops import place_stops, underground_cost
 
 COSTS = load_costs()
 STATIONS = np.arange(0, 10001, 50.0)
 N = len(STATIONS) - 1
-SURFACE_COST = COSTS.station.cost
+SURFACE_COST = 11300 + 6580
 
 
 def stops(height, design=None, site=None, costs=COSTS):
@@ -29,14 +29,26 @@ def test_even_spacing_on_uniform_route():
     assert all(s.kind == "지상" and s.cost == SURFACE_COST for s in found)
 
 
-def test_cost_by_kind_and_depth():
+def test_cost_by_kind():
+    elevated = stops(20.0)
+    assert {s.kind for s in elevated} == {"고가"} and elevated[1].cost == 53500 + 5690
+    under = stops(-25.4)[1]
+    assert under.kind == "지하" and under.cost == pytest.approx(91600 + 22000)
+
+
+def test_urban_station_price():
+    site = SiteSamples.empty(N)
+    site.urban[:] = True
+    assert stops(0.0, site=site)[1].cost == 15600 + 6580
+
+
+def test_underground_cost_by_depth():
     c = COSTS.station
-    assert {s.kind for s in stops(20.0)} == {"고가"}
-    assert stops(20.0)[1].cost == SURFACE_COST + c.elevated_extra
-    shallow, deep = stops(-20.0)[1], stops(-40.0)[1]
-    assert shallow.kind == deep.kind == "지하"
-    assert shallow.cost == pytest.approx(SURFACE_COST + c.underground_extra + 20 * c.per_depth_m)
-    assert deep.cost - shallow.cost == pytest.approx(20 * c.per_depth_m)
+    depth = np.array([5, 14.3, 17.4, 31.1, 41.1])
+    slope = (116900 - 91600) / (31.1 - 25.4)
+    np.testing.assert_allclose(
+        underground_cost(depth, c) - 22000,
+        [51800, 51800, 59000, 116900, 116900 + 10 * slope])
 
 
 def test_deep_open_cut_is_underground():
@@ -56,8 +68,7 @@ def test_station_site_compensation():
     # 노선 폭(16m) 밖으로 넓어지는 14m x 200m
     surface, under = stops(0.0, site=site)[1], stops(-30.0, site=site)[1]
     assert surface.compensation == pytest.approx(14 * 200 * 0.2 * COSTS.building.per_m2)
-    assert under.compensation == pytest.approx(
-        surface.compensation * COSTS.building.shallow_tunnel_ratio)
+    assert under.compensation == pytest.approx(surface.compensation)    # 개착이므로 같다
 
 
 def test_intermediate_avoids_water_and_steep_grade():

@@ -43,7 +43,7 @@ def test_values_and_json():
     assert len(top["coords"]) == len(top["station_list"]) == len(top["collections"])
     lat, lon = top["coords"][0]
     assert 30 < lat < 45 and 120 < lon < 135
-    assert {c["type"] for c in top["collections"]} == {"교량", "토공"}
+    assert {c["type"] for c in top["collections"]} >= {"교량", "토공"}
 
 
 def test_steepest_grade_keeps_sign():

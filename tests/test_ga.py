@@ -17,7 +17,7 @@ logging.basicConfig(level=logging.WARNING)
 
 def expensive_surface():
     costs = copy.deepcopy(load_costs())
-    costs.per_km.earthwork = costs.per_km.bridge = 200000
+    costs.per_km.earthwork = costs.per_km.bridge = [200000, 200000]
     return costs
 
 

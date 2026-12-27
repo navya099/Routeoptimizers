@@ -29,7 +29,8 @@ def underground_cost(depth, station) -> np.ndarray:
     x, y = station.underground_depths, station.underground
     slope = (y[-1] - y[-2]) / (x[-1] - x[-2])
     structure = np.interp(depth, x, y) + np.maximum(np.asarray(depth) - x[-1], 0.0) * slope
-    return structure + station.underground_area * station.underground_building_per_m2
+    longer = station.platform_length / station.priced_platform
+    return longer * (structure + station.underground_area * station.underground_building_per_m2)
 
 
 def stop_windows(length: float, station) -> list[tuple[float, float]]:
@@ -40,13 +41,14 @@ def stop_windows(length: float, station) -> list[tuple[float, float]]:
 
 
 def structure_cost(height, under, elevated, urban, station) -> np.ndarray:
-    """형식별 정거장 공사비 (역사 건축 포함)."""
+    """형식별 중간 정거장 공사비 (역사 건축, 역 통신 포함)."""
     area = np.asarray(urban, dtype=int)
+    longer = station.platform_length / station.priced_platform
     return np.select(
         [under, elevated],
         [underground_cost(-height, station),
-         np.asarray(station.elevated)[area] + station.elevated_building],
-        np.asarray(station.surface)[area] + station.surface_building)
+         np.asarray(station.elevated)[area] * longer + station.elevated_building],
+        np.asarray(station.surface)[area] * longer + station.surface_building) + station.communication
 
 
 def station_costs(height, length, site: SiteSamples, costs) -> np.ndarray:
@@ -108,5 +110,5 @@ def place_stops(stations, sections: Sections, costs) -> list[Stop]:
         stops.append(Stop(
             name, float(center[i]),
             UNDERGROUND if under[i] else ELEVATED if elevated[i] else SURFACE,
-            float(height[i]), float(cost[i]), float(land[i]), float(excess[i])))
+            float(height[i]), float(cost[i]) + (k in (0, c.count - 1)) * c.terminal_building, float(land[i]), float(excess[i])))
     return stops

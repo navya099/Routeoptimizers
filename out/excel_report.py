@@ -35,6 +35,10 @@ def export_excel_report(top10, save_file):
     with pd.ExcelWriter(save_file) as writer:
         comparison_table(top10).to_excel(writer, sheet_name="대안비교")
         _violation_sheet(top10).to_excel(writer, sheet_name="협의·보완", index=False)
+        _geometry_sheet(top10, "평면곡선", PLAN_COLUMNS).to_excel(
+            writer, sheet_name="평면곡선", index=False)
+        _geometry_sheet(top10, "종곡선", VERTICAL_COLUMNS).to_excel(
+            writer, sheet_name="종곡선", index=False)
         pd.DataFrame(excel_data).to_excel(writer, sheet_name="노선", index=False)
         pd.DataFrame([
             {"ID": e["ID"], **e["사업비내역"], "총사업비": e["공사비"]} for e in top10
@@ -53,6 +57,7 @@ def comparison_table(entries) -> pd.DataFrame:
     for e in entries:
         gis = e.get("gis")
         columns[f"대안 {e['ID']}"] = {
+            "등급": f"{e['등급']['이름']} {e['등급']['설계속도']}km/h",
             "판정": e["판정"],
             "총사업비 (억원)": round(e["공사비"] / 100),
             **{f"  {k} (억원)": round(v / 100) for k, v in e["사업비내역"].items()},
@@ -69,6 +74,18 @@ def comparison_table(entries) -> pd.DataFrame:
             "협의·보완 구간 (개소)": len(e["위반구간"]),
         }
     return pd.DataFrame(columns)
+
+
+def _geometry_sheet(entries, key: str, columns: dict) -> pd.DataFrame:
+    """노선별 곡선 제원."""
+    rows = [{"ID": e["ID"], **row} for e in entries for row in e[key]]
+    return pd.DataFrame(rows, columns=["ID", *columns]).rename(columns=columns).round(2)
+
+
+PLAN_COLUMNS = {"start": "시작측점", "end": "끝측점", "direction": "방향", "radius": "반경(m)",
+                "spiral": "완화곡선(m)", "cant": "설정캔트(mm)", "deficiency": "부족캔트(mm)"}
+VERTICAL_COLUMNS = {"station": "변화점측점", "elevation": "변화점계획고(m)", "grade_in": "앞기울기(‰)",
+                    "grade_out": "뒤기울기(‰)", "length": "종곡선길이(m)", "radius": "종곡선반경(m)"}
 
 
 def _violation_sheet(entries) -> pd.DataFrame:

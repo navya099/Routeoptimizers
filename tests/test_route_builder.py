@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from core.costs import load_costs
+from core.standards import load_standard
 from core.route_builder import RouteBuilder, drop_straight_ips, sample_stations
 from core.sections import SiteSamples, build_sections, to_structures
 from tests.fakes import FakeDem
@@ -68,7 +69,7 @@ def test_curve_stations():
 
 def test_straight_ip_is_skipped_with_its_radius():
     ips = [(0, 0), (3000, 0), (6000, 0), (9000, 1000)]
-    alignment = RouteBuilder.build_alignment(ips, [3000.0, 4000.0])
+    alignment = RouteBuilder.build_alignment(ips, [3000.0, 4000.0], load_standard())
     assert [e.geometry.radius for e in alignment if hasattr(e.geometry, "radius")
             and e.entity_type.name == "Arc"] == [4000.0]
     assert alignment.start_station == 0

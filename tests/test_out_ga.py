@@ -75,7 +75,7 @@ def test_excel_report_with_gis(tmp_path):
     path = tmp_path / "r.xlsx"
     export_excel_report([plain, analyzed], str(path))
     sheets = pd.read_excel(path, sheet_name=None)
-    assert list(sheets) == ["대안비교", "협의·보완", "노선", "사업비(백만원)", "정거장", "횡단", "통과구간"]
+    assert list(sheets) == ["대안비교", "협의·보완", "평면곡선", "종곡선", "노선", "사업비(백만원)", "정거장", "횡단", "통과구간"]
     assert sheets["횡단"].loc[0, ["ID", "이름", "측점"]].tolist() == [2, "국도", 123.4]
     assert sheets["노선"]["저촉건물"].tolist()[1] == 3
 

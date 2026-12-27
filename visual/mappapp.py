@@ -14,6 +14,7 @@ from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolb
 import contextily as ctx
 
 from xref.utils.coordinate_utils import convert_coordinates
+from core.standards import DEFAULT_CLASS, class_names, load_standard
 from local.localentry import run_main_process
 
 logger = logging.getLogger(__name__)
@@ -60,6 +61,13 @@ class MapVisualizer(tk.Tk):
         self._run_button = ttk.Button(control, text="실행", command=self.run)
         self._run_button.pack(side=tk.LEFT, padx=5)
 
+        # 노선 등급. 대안은 모두 고른 등급의 기준으로 만든다
+        self._classes = {f"{name} ({load_standard(name).speed}km/h)": name
+                         for name in class_names()}
+        self._class_box = ttk.Combobox(control, state="readonly", values=list(self._classes))
+        self._class_box.current(class_names().index(DEFAULT_CLASS))
+        self._class_box.pack(side=tk.LEFT, padx=5)
+
         #초기 포인트 지정
         self.start = 14135232.111179,4518422.053022 #서울
         self.end = 14149229.343401,4506939.479597 #수서
@@ -83,6 +91,7 @@ class MapVisualizer(tk.Tk):
         start = (start_lonlat[1], start_lonlat[0])
         end = (end_lonlat[1], end_lonlat[0])
 
+        line_class = self._classes[self._class_box.get()]   # 위젯은 메인 스레드에서만 읽는다
         self._set_busy(True)
         self._result_queue = Queue()
 
@@ -91,6 +100,7 @@ class MapVisualizer(tk.Tk):
                 top = run_main_process(
                     start, end,
                     n_candidates=30, n_generations=50, top_n=10, chain=25,
+                    line_class=line_class,
                 )
                 self._result_queue.put(("ok", top))
             except Exception as e:

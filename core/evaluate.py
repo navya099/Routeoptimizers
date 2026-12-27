@@ -10,9 +10,9 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from core.costs import load_costs
 from core.route import Route
-from core.stops import Stop, place_stops
+from core.standards import Standard, load_standard
+from core.stops import Stop, place_stops, structure_cost
 from core.sections import (
     BRIDGE, EARTH, TUNNEL,
     is_box, river_excess, runs, section_costs, section_shortfalls, shortfall_prices,
@@ -74,10 +74,9 @@ def track_per_km(costs) -> float:
 
 
 class Evaluator:
-    def __init__(self, min_radius=600, max_grade=0.035, costs=None):
-        self.min_radius = min_radius
-        self.max_grade = max_grade
-        self.costs = costs or load_costs()
+    def __init__(self, standard: Standard | None = None, costs=None):
+        self.standard = standard or load_standard()
+        self.costs = costs or self.standard.costs
 
     def evaluate(self, route: Route | None) -> Evaluation:
         """route 가 None 이면 곡선을 배치할 수 없는 후보."""
@@ -93,15 +92,16 @@ class Evaluator:
 
     def _violates_limits(self, route: Route) -> bool:
         # 곡선이 없는 직선 노선은 위반이 아니다
-        if min(route.radii, default=math.inf) < self.min_radius:
+        if min(route.radii, default=math.inf) < self.standard.min_radius - 1e-6:
             return True
-        return route.alignment.max_abs_grade > self.max_grade + 1e-6
+        return max(abs(g) for _, g in route.grades) > self.standard.max_grade + 1e-6
 
     def _baseline(self, route: Route) -> float:
         km = math.dist(route.tm_coords[0], route.tm_coords[-1]) / 1000
         station = self.costs.station
         return (km * (self.costs.per_km.earthwork[0] + track_per_km(self.costs))
-                + station.count * (station.surface[0] + station.surface_building))
+                + float(structure_cost(5.0, False, False, False, station)) * station.count
+                + 2 * station.terminal_building)
 
     def _breakdown(self, route: Route, stops) -> dict[str, float]:
         c, s = self.costs, route.sections

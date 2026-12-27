@@ -2,25 +2,26 @@
 """
 평면이 정해졌을 때 비용이 가장 적은 종단을 동적계획법으로 찾는다.
 
-VIP 를 약 500m 간격, 계획고를 LEVEL_STEP 간격으로 두고 (사업비 + 벌점)이 최소인 조합을
+VIP 간격과 계획고 간격을 등급 기준(vip_spacing, level_step)으로 두고 (사업비 + 벌점)이 최소인 조합을
 고른다. 구간 비용은 최종 평가와 같은 식을 쓰되, 이웃 구간에 걸친 규칙(짧은 구조물 정리)은
-무시하고 환기구는 길이에 비례한 값으로 본다.
+무시하고 환기구는 길이에 비례한 값으로 본다. 종곡선은 들어갈 자리만 확보하고, 접선과의
+높이차(보통 수십 cm, 고속철도는 최대 4m 안팎)는 무시한다.
 """
 import numpy as np
 
-from core.profilecreator import MIN_COVER, MIN_VIP_DISTANCE
+from core.profilecreator import MIN_COVER
 from core.sections import (
     BRIDGE, EARTH, TUNNEL, Sections,
     classify, is_box, river_excess, section_costs, section_shortfalls, shortfall_prices,
 )
+from core.standards import Standard
 from core.stops import station_costs, stop_windows
 
-LEVEL_STEP = 4.0              # 계획고 간격 (m). 500m 에 한 단계가 승강장 한도인 8 permil
 HEIGHT_RANGE = (-90.0, 60.0)  # 비용을 미리 계산해 두는 (계획고 - 지반고)
 CLIMB_PRICE = 5.0             # 비용이 같으면 오르내림이 적은 종단을 고르게 한다 (백만원/m)
 
 
-def optimize_profile(stations, ground, site, crossings, costs, max_grade=0.035,
+def optimize_profile(stations, ground, site, crossings, costs, standard: Standard,
                      max_terminal_height=15.0, height_step=2.0) -> tuple[np.ndarray, np.ndarray] | None:
     """
     Args:
@@ -32,17 +33,19 @@ def optimize_profile(stations, ground, site, crossings, costs, max_grade=0.035,
     """
     stations, ground = np.asarray(stations, float), np.asarray(ground, float)
     c = costs.station
-    if stations[-1] < 4 * MIN_VIP_DISTANCE:
+    spacing, level_step, max_grade = standard.vip_spacing, standard.level_step, standard.max_grade
+    if stations[-1] < 4 * spacing:
         return None
-    vips = _vip_stations(stations[-1])
-    levels = np.arange(np.floor((ground.min() - c.max_terminal_depth) / LEVEL_STEP),
-                       np.ceil((ground.max() + 40.0) / LEVEL_STEP) + 1) * LEVEL_STEP
+    vips = _vip_stations(stations[-1], spacing)
+    levels = np.arange(np.floor((ground.min() - c.max_terminal_depth) / level_step),
+                       np.ceil((ground.max() + 40.0) / level_step) + 1) * level_step
     heights = np.arange(HEIGHT_RANGE[0], HEIGHT_RANGE[1] + height_step / 2, height_step)
     table = _interval_table(stations, ground, site, crossings, costs, heights)
 
-    steps = int(max_grade * np.diff(vips).max() / LEVEL_STEP + 1e-9)
+    gaps = np.diff(vips)
+    steps = int(max_grade * gaps.max() / level_step + 1e-9)
     shift = np.arange(-steps, steps + 1)
-    rise = shift * LEVEL_STEP
+    rise = shift * level_step
     n_levels = len(levels)
     before = np.arange(n_levels)[:, None] - shift       # 도착 높이, 변화량 → 출발 높이
     outside = (before < 0) | (before >= n_levels)
@@ -51,75 +54,88 @@ def optimize_profile(stations, ground, site, crossings, costs, max_grade=0.035,
     middle = (stations[:-1] + stations[1:]) / 2
     segment = np.searchsorted(vips, middle, side="right") - 1
     mid_ground = (ground[:-1] + ground[1:]) / 2
-    spacing = np.diff(vips)
     windows = stop_windows(stations[-1], c)
     stop_at = [_stop_table(*pair, levels, rise, stations, mid_ground, site, costs)
                for pair in zip(vips, vips[1:])]
 
-    best = np.where(_terminal_ok(levels, ground[0], c, max_terminal_height), 0.0, np.inf)
-    # 두 줄: 지금 창에서 정거장을 [아직 두지 않음, 두었음]
-    best = np.stack([best, np.full(n_levels, np.inf)])
+    # best[p, z, j]: 높이 z 에 기울기 j 로 도착하는 최소 비용.
+    # p 는 지금 창에서 정거장을 [아직 두지 않음, 두었음]
+    n_shifts = len(shift)
+    best = np.full((2, n_levels, n_shifts), np.inf)
+    best[0] = np.where(_terminal_ok(levels, ground[0], c, max_terminal_height), 0.0, np.inf)[:, None]
     history = []
     last = len(vips) - 2
+    columns = np.arange(n_shifts)
     for i in range(last + 1):
         inside = np.flatnonzero(segment == i)
-        t = (middle[inside] - vips[i]) / spacing[i]
+        t = (middle[inside] - vips[i]) / gaps[i]
         z = levels[:, None, None] - rise[None, :, None] * (1 - t)       # 도착 높이 기준
         row = np.rint((z - mid_ground[inside] - heights[0]) / height_step).astype(int)
         cost = table[inside, row.clip(0, len(heights) - 1)].sum(axis=2)
         cost = cost + np.abs(rise) * CLIMB_PRICE
-        grade = np.abs(rise) / spacing[i]
-        cost[:, grade > max_grade] = np.inf
+        grade = np.abs(rise) / gaps[i]
+        cost[:, grade > max_grade + 1e-9] = np.inf
         cost[outside] = np.inf
         level = grade <= c.max_grade + 1e-9
         if i in (0, last):                                 # 시종점 정거장
             cost = np.where(level, cost + stop_at[i], np.inf)
 
+        # 앞 구간의 기울기 가운데 종곡선을 둘 수 있는 것만 이어진다
+        if i == 0:
+            from_shift = np.zeros((2, n_levels, n_shifts), int)
+            reached = best
+        else:
+            change = np.abs(rise[None, :] / gaps[i] - rise[:, None] / gaps[i - 1])
+            fits = change <= standard.max_break(min(gaps[i - 1], gaps[i])) + 1e-9
+            linked = np.where(fits, best[..., None], np.inf)       # (p, 높이, 앞 기울기, 기울기)
+            from_shift = linked.argmin(axis=2)
+            reached = np.take_along_axis(linked, from_shift[:, :, None], axis=2)[:, :, 0]
+
         center = (vips[i] + vips[i + 1]) / 2
         window = next((w for w in windows if w[0] <= center <= w[1]), None)
-        skip = best[0][before] + cost
-        done = best[1][before] + cost
+        skip = reached[0][before, columns] + cost
+        done = reached[1][before, columns] + cost
         place = np.full_like(cost, np.inf)
         if window is not None and i not in (0, last):
             place = np.where(level, skip + stop_at[i], np.inf)
-        options = np.concatenate([done, place], axis=1)
-        pick = np.stack([skip.argmin(axis=1), options.argmin(axis=1)])
-        rows = np.arange(n_levels)
-        best = np.stack([skip[rows, pick[0]], options[rows, pick[1]]])
+        placed_here = place < done
+        best = np.stack([skip, np.where(placed_here, place, done)])
 
         following = (vips[i + 1] + vips[min(i + 2, len(vips) - 1)]) / 2
         closing = window is not None and following > window[1]
-        history.append((pick, closing))
+        history.append((from_shift, placed_here, closing))
         if closing:       # 창을 나가면 정거장을 둔 경우만 남기고 다음 창을 준비
-            best = np.stack([best[1], np.full(n_levels, np.inf)])
+            best = np.stack([best[1], np.full_like(cost, np.inf)])
 
-    total = np.where(_terminal_ok(levels, ground[-1], c, max_terminal_height), best[0], np.inf)
-    at = int(total.argmin())
-    if not np.isfinite(total[at]):
+    ok = _terminal_ok(levels, ground[-1], c, max_terminal_height)
+    total = np.where(ok[:, None], best[0], np.inf)
+    at, j = np.unravel_index(int(total.argmin()), total.shape)
+    if not np.isfinite(total[at, j]):
         return None
     path, placed = [at], 0
-    for pick, closing in reversed(history):
+    for from_shift, placed_here, closing in reversed(history):
         if closing:
             placed = 1
-        choice = int(pick[placed, at])
-        if placed and choice >= len(shift):
-            placed, choice = 0, choice - len(shift)
-        at -= int(shift[choice])
+        if placed and placed_here[at, j]:
+            placed = 0
+        at = at - shift[j]
+        j = from_shift[placed, at, j]
         path.append(at)
     return vips, levels[path[::-1]]
 
 
-def _vip_stations(length: float) -> np.ndarray:
-    """create_profile 이 그대로 받아들이는 VIP 배치: 양 끝 500m 는 정거장 구간."""
-    inner = length - 2 * MIN_VIP_DISTANCE
-    n = max(1, int(inner // MIN_VIP_DISTANCE))
+def _vip_stations(length: float, spacing: float) -> np.ndarray:
+    """create_profile 이 그대로 받아들이는 VIP 배치: 양 끝 한 간격은 정거장 구간."""
+    inner = length - 2 * spacing
+    n = max(1, int(inner // spacing))
     return np.concatenate([
-        [0.0], np.linspace(MIN_VIP_DISTANCE, length - MIN_VIP_DISTANCE, n + 1), [length]])
+        [0.0], np.linspace(spacing, length - spacing, n + 1), [length]])
 
 
 def _terminal_ok(levels, ground, station, max_height) -> np.ndarray:
     if not station.underground_terminals:
-        return np.abs(levels - ground - MIN_COVER) <= LEVEL_STEP / 2 + 1e-9
+        step = levels[1] - levels[0]
+        return np.abs(levels - ground - MIN_COVER) <= step / 2 + 1e-9
     return (levels >= ground - station.max_terminal_depth) & (levels <= ground + max_height)
 
 

@@ -15,6 +15,7 @@ from pathlib import Path
 import settings
 from core.bve.bve_process import BVEProcess
 from core.run import run_process
+from core.standards import load_standard
 from ga.candidate import Candidate
 from gis.crossings import analyze_route
 from gis.site import SiteMap
@@ -37,10 +38,17 @@ class ProcessResult:
 # ------------------------------------------------------------------
 # 순수 계산 (웹/로컬 공유)
 # ------------------------------------------------------------------
-def compute(start, end, n_candidates, n_generations, top_n, chain) -> ProcessResult:
-    """현장 지도 준비 + GA 실행 + 결과 포맷팅. 결과 파일은 만들지 않는다."""
+def compute(start, end, n_candidates, n_generations, top_n, chain,
+            line_class: str | None = None) -> ProcessResult:
+    """
+    현장 지도 준비 + GA 실행 + 결과 포맷팅. 결과 파일은 만들지 않는다.
+
+    Args:
+        line_class: 노선 등급 (standards.toml). 모든 대안이 이 등급의 기준을 따른다
+    """
+    standard = load_standard(line_class)
     site = load_site(start, end)
-    results = run_process(start, end, n_candidates, n_generations, chain, site)
+    results = run_process(start, end, n_candidates, n_generations, chain, site, standard)
     top = format_top10(results, top_n)
     if site is not None:
         for entry, cand in zip(top, feasible_top(results, top_n), strict=True):
@@ -89,14 +97,15 @@ def run_bve(raw_results: list[Candidate]) -> None:
 # 로컬 파이프라인 (기존 run_main_process 대체)
 # ------------------------------------------------------------------
 def run_main_process(start, end, n_candidates, n_generations, top_n, chain,
-                     output_dir: Path | None = None) -> list[dict]:
+                     output_dir: Path | None = None, line_class: str | None = None) -> list[dict]:
     """
     로컬 파이프라인: 계산 → 엑셀 → 시각화 → BVE.
 
     Args:
+        line_class: 노선 등급
         output_dir: 출력 디렉토리 (기본: OS 임시 디렉토리/mapviz)
     """
-    result = compute(start, end, n_candidates, n_generations, top_n, chain)
+    result = compute(start, end, n_candidates, n_generations, top_n, chain, line_class)
 
     if output_dir is None:
         output_dir = Path(tempfile.gettempdir()) / "mapviz"

@@ -4,7 +4,6 @@ GA 최종 후보를 웹/엑셀/지도용 dict 로 변환.
 
 반환 dict 는 json 직렬화 가능한 원시 타입만 포함한다.
 """
-from core.costs import load_costs
 from core.evaluate import Violation, find_violations
 from core.route import Route
 from core.sections import BRIDGE, EARTH, TUNNEL
@@ -64,11 +63,16 @@ def _format(index: int, cand: Candidate) -> dict:
     alignment = route.alignment
     slopes = [grade for _, grade in route.grades]
     radii = route.radii
-    violations = find_violations(route, evaluation.stops, load_costs())
+    violations = find_violations(route, evaluation.stops, route.standard.costs)
     lengths = {k: float(route.sections.length[route.sections.kind == k].sum())
                for k in (EARTH, BRIDGE, TUNNEL)}
     return {
         "ID": index,      # 대안 번호. 1 부터
+        "등급": {"이름": route.standard.name, "설계속도": route.standard.speed,
+                 "최소곡선반경": route.standard.min_radius,
+                 "최급기울기": route.standard.max_grade * 1000,
+                 "최소종곡선반경": route.standard.vertical_radius,
+                 "승강장길이": route.standard.costs.station.platform_length},
         "판정": NEEDS_WORK if evaluation.violations else COMPLIANT,
         "노선연장": float(alignment.length),
         "공사비": None if evaluation.cost is None else round(float(evaluation.cost), 1),
@@ -81,13 +85,21 @@ def _format(index: int, cand: Candidate) -> dict:
         "기울기갯수": len(slopes),
         "최급기울기": float(max(slopes, key=abs)) * 1000.0,
         "최소곡선반경": float(min(radii)) if radii else None,
+        "평면곡선": [{"start": c.bc_sta - c.spiral, "end": c.ec_sta + c.spiral,
+                  "direction": "좌" if c.signed_radius < 0 else "우", "radius": c.radius,
+                  "spiral": c.spiral, "cant": c.cant,
+                  "deficiency": round(route.standard.deficiency(c.radius), 1)}
+                 for c in route.curves],
+        "종곡선": [{"station": v.station, "elevation": v.elevation,
+                "grade_in": v.grade_in * 1000, "grade_out": v.grade_out * 1000,
+                "length": v.length, "radius": v.radius} for v in route.vertical_curves],
         "fitness": float(evaluation.fitness),
         "사업비내역": {k: round(v, 1) for k, v in evaluation.breakdown.items()},
         "정거장목록": [_format_stop(route, stop) for stop in evaluation.stops],
         "조건위반": {k: round(v, 1) for k, v in evaluation.violations.items()},   # 연장 (m)
         "위반구간": [_format_violation(route, v) for v in violations],
         "coords": [[float(lat), float(lon)] for lon, lat in route.wgs_coords],
-        "fls": [[float(s), float(e)] for s, e in route.pvis],
+        "fls": [[float(s), float(e)] for s, e in zip(route.stations, route.design_elevs)],   # 종곡선 반영
         "grounds": [[float(s), float(e)] for s, e in zip(route.stations, route.ground_elevs)],
         "station_list": [float(s) for s in route.stations],
         "collections": _summarize_structures(route),

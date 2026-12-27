@@ -32,6 +32,12 @@ def costs_file() -> Path:
     return Path(value) if value else Path(__file__).parent / "costs.toml"
 
 
+def standards_file() -> Path:
+    """노선 등급별 선형 기준."""
+    value = os.environ.get("ROUTEOPT_STANDARDS")
+    return Path(value) if value else Path(__file__).parent / "standards.toml"
+
+
 def bve_info_dir() -> Path:
     """curve_info.txt 등 중간 INFO 파일 출력 폴더."""
     return _path("ROUTEOPT_BVE_INFO_DIR", "C:/Temp", "bve_info")

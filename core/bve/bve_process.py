@@ -39,8 +39,8 @@ class BVEProcess:
         route = self.route
         length = route.alignment.length
 
-        curve_blocks = BVEBlcokExporter.export_curve_info(route.curves, 0.0, length)
-        pitch_blocks = BVEBlcokExporter.export_pitch_info(route.grades, 0.0, length)
+        curve_blocks = BVEBlcokExporter.export_curve_info(route.curve_pieces(), 0.0, length)
+        pitch_blocks = BVEBlcokExporter.export_pitch_info(route.grade_pieces(), 0.0, length)
         BVEInfoSaver.save_curve_info(self.info_dir / 'curve_info.txt', curve_blocks)
         BVEInfoSaver.save_pitch_info(self.info_dir / 'pitch_info.txt', pitch_blocks)
 

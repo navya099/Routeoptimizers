@@ -6,6 +6,7 @@ import math
 from flask import Blueprint, jsonify, request
 
 from local.localentry import compute
+from core.standards import DEFAULT_CLASS, class_names, load_standard
 from gis.osm import OsmUnavailableError
 from out.comparison_report import render_comparison_report
 from xref.srtm30 import DemCoverageError
@@ -39,6 +40,15 @@ def _parse_coord(value) -> tuple[float, float]:
     return lat, lon
 
 
+@api.route("/classes")
+def classes_route():
+    """선택할 수 있는 노선 등급."""
+    standards = [load_standard(name) for name in class_names()]
+    return jsonify(default=DEFAULT_CLASS, classes=[
+        {"name": s.name, "speed": s.speed, "min_radius": s.min_radius,
+         "max_grade": s.max_grade * 1000} for s in standards])
+
+
 @api.route("/compute", methods=["POST"])
 def compute_route():
     data = request.get_json(silent=True)
@@ -60,6 +70,10 @@ def compute_route():
     if start == end:
         return _error("'start' and 'end' must differ")
 
+    line_class = data.get("line_class", DEFAULT_CLASS)
+    if line_class not in class_names():
+        return _error(f"'line_class' must be one of {', '.join(class_names())}")
+
     # 파라미터 (기본값 + 상한 클램프)
     try:
         n_candidates = int(data.get("n_candidates", 40))
@@ -75,8 +89,8 @@ def compute_route():
     top_n = max(1, min(top_n, n_candidates))
 
     logger.info(
-        "compute start=%s end=%s n_candidates=%d n_generations=%d chain=%d",
-        start, end, n_candidates, n_generations, chain,
+        "compute %s start=%s end=%s n_candidates=%d n_generations=%d chain=%d",
+        line_class, start, end, n_candidates, n_generations, chain,
     )
 
     try:
@@ -86,6 +100,7 @@ def compute_route():
             n_generations=n_generations,
             top_n=top_n,
             chain=chain,
+            line_class=line_class,
         )
     except DemCoverageError:
         logger.exception("DEM 없음")   # 폴더 경로는 응답에 노출하지 않음

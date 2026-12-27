@@ -81,6 +81,21 @@ class TestApiRoutes(unittest.TestCase):
             self.assertEqual(r.get_json()["result"], [{"ID": 0, "fitness": 75.0}])
             self.assertEqual(r.get_json()["report"], "<html>")
 
+    def test_line_class(self):
+        body = {"start": [37.5, 127.0], "end": [37.6, 127.1]}
+        with (patch("web.api_routes.compute") as mock_compute,
+              patch("web.api_routes.render_comparison_report", return_value="")):
+            mock_compute.return_value.top = []
+            r = self.client.post("/api/compute", json={**body, "line_class": "고속철도"})
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(mock_compute.call_args.kwargs["line_class"], "고속철도")
+            for wrong in ("자기부상", None, ["고속철도"]):
+                r = self.client.post("/api/compute", json={**body, "line_class": wrong})
+                self.assertEqual(r.status_code, 400)
+        classes = self.client.get("/api/classes").get_json()["classes"]
+        self.assertEqual({c["name"]: c["speed"] for c in classes},
+                         {"일반철도": 150, "도시철도": 100, "준고속철도": 250, "고속철도": 350})
+
     def test_compute_exception(self):
         with patch("web.api_routes.compute", side_effect=RuntimeError("boom")):
             r = self.client.post("/api/compute", json={

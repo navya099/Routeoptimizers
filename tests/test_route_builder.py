@@ -50,7 +50,7 @@ def test_terminal_elevation_is_a_gene_within_limits():
 
     costs = copy.deepcopy(load_costs())
     ground = RouteBuilder(FakeDem(), 50).build(IPS, [4000.0, 5000.0]).ground_elevs
-    assert ends(costs, ground[0] - 20, ground[-1] - 999) == pytest.approx([-20, -40])
+    assert ends(costs, ground[0] - 20, ground[-1] - 999) == pytest.approx([-20, -costs.station.max_depth])
     costs.station.underground_terminals = False
     assert ends(costs, ground[0] - 20, ground[-1] - 999) == pytest.approx([5, 5])
 

@@ -42,6 +42,13 @@ def test_compliant_alternatives_come_first():
     assert [bool(c.evaluation.violations) for c in chosen] == [False] * 3 + [True] * 2
 
 
+def test_least_violation_leads_when_nothing_complies():
+    ranked = [candidate(60, 0, {"밀집 시가지 지상 통과": 900.0}),
+              candidate(58, 3000, {"밀집 시가지 지상 통과": 500.0}),
+              candidate(50, 0, {"기존 지하시설 저촉": 75.0})]
+    assert [c.fitness for c in select_alternatives(ranked)] == [50, 60, 58]
+
+
 def test_strict_penalties_do_not_touch_original():
     costs = load_costs()
     strict = with_strict_penalties(costs, 20)

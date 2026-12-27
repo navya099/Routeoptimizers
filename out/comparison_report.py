@@ -98,7 +98,7 @@ def _conclusion(entries) -> str:
     flagged = [e for e in entries if e["판정"] != COMPLIANT]
     if not clean:
         return ('<section class="lead"><p><b>조건을 모두 지키는 대안을 찾지 못했다.</b> '
-                '모든 대안에 협의나 보완이 필요하다. 세대 수를 늘려 다시 탐색하거나 '
+                '모든 대안에 협의나 보완이 필요하며, 위반 구간이 가장 짧은 안을 맨 앞에 두었다. 세대 수를 늘려 다시 탐색하거나 '
                 '시종점 조정을 검토한다.</p></section>')
     best = clean[0]
     text = (f'<p class="hero">대안 {best["ID"]} · {_eok(best["공사비"])}</p>'

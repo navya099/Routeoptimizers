@@ -6,6 +6,7 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
 
+from core.standards import spread
 from core.sections import (
     BRIDGE, BRIDGE_HALF_WIDTH, BRIDGE_HEIGHT, TUNNEL, Sections, SiteSamples, building_cost,
 )
@@ -24,6 +25,7 @@ class Stop:
     cost: float            # 공사비 (백만원)
     compensation: float    # 노선 폭 밖 정거장 부지의 건물 보상비
     excess_grade: float    # 허용치를 넘는 기울기 (넘지 않으면 0)
+    fixed: bool = False    # 사용자가 위치를 지정한 정거장
     radius: float = math.inf   # 승강장이 걸친 곡선의 최소 반경. 직선이면 inf
 
 
@@ -36,11 +38,22 @@ def underground_cost(depth, station) -> np.ndarray:
     return longer * (structure + station.underground_area * station.underground_building_per_m2)
 
 
-def stop_windows(length: float, station) -> list[tuple[float, float]]:
-    """중간 정거장마다 승강장 중심을 둘 수 있는 측점 범위."""
-    spacing = length / (station.count - 1)
-    reach = station.search_ratio * spacing
-    return [(k * spacing - reach, k * spacing + reach) for k in range(1, station.count - 1)]
+def stop_windows(length: float, station, fixed=()) -> list[tuple[float, float]]:
+    """
+    중간 정거장마다 승강장 중심을 둘 수 있는 측점 범위.
+
+    Args:
+        fixed: 지정 정거장의 측점. 범위의 폭이 0 이다. 나머지는 지정 정거장 사이에 고르게 나눈다
+    """
+    marks = [0.0, *fixed, length]
+    legs = [b - a for a, b in zip(marks, marks[1:])]
+    out = []
+    for start, leg, n in zip(marks, legs, spread(legs, station.count - 2 - len(fixed))):
+        spacing = leg / (n + 1)
+        reach = station.search_ratio * spacing
+        out += [(start + k * spacing - reach, start + k * spacing + reach) for k in range(1, n + 1)]
+        out.append((start + leg, start + leg))
+    return out[:-1]
 
 
 def structure_cost(height, under, elevated, urban, station) -> np.ndarray:
@@ -86,12 +99,12 @@ def curve_dislike(radius: float, station) -> float:
     return ON_CURVE + (radius < station.min_curve_radius) * ON_CURVE
 
 
-def place_stops(stations, sections: Sections, costs, curves=()) -> list[Stop]:
+def place_stops(stations, sections: Sections, costs, curves=(), fixed=()) -> list[Stop]:
     """
     시점, 종점과 그 사이 중간 정거장을 둔다.
 
     중간 정거장은 등간격 위치 주변에서 공사비와 기울기 조건이 가장 유리한 곳을 고른다.
-    직선에 둘 수 있으면 곡선(curves)을 피한다.
+    직선에 둘 수 있으면 곡선(curves)을 피한다. 지정 정거장(측점 fixed)은 그 자리에 둔다.
     """
     c = costs.station
     stations = np.asarray(stations, dtype=float)
@@ -114,21 +127,27 @@ def place_stops(stations, sections: Sections, costs, curves=()) -> list[Stop]:
 
     unusable = sliding_window_view(
         sections.site.water | (sections.site.restricted > 0), n).any(axis=1)
-    spacing = stations[-1] / (c.count - 1)
+    windows = stop_windows(stations[-1], c, fixed)
+    step = float(np.median(sections.length))
     stops = []
-    for k in range(c.count):
+    for k in range(len(windows) + 2):
+        pinned = False
         if k == 0:
             i, name = 0, "시점"
-        elif k == c.count - 1:
+        elif k == len(windows) + 1:
             i, name = m - n, "종점"
         else:
-            off = np.abs(center - k * spacing)
-            near = np.flatnonzero(off <= max(off.min(), c.search_ratio * spacing))
+            low, high = windows[k - 1]
+            pinned = low == high
+            off = np.abs(center - (low + high) / 2)
+            # 지정 정거장은 측점 간격 안에서 승강장이 종곡선에 걸리지 않는 쪽으로 맞춘다
+            near = np.flatnonzero(off <= max(off.min(), step if pinned else (high - low) / 2))
             score = (cost + land + excess * 1000 * c.grade_penalty + unusable * UNUSABLE + bend
-                     + off * 1e-3)[near]     # 조건이 같으면 등간격에 가까운 곳
+                     + off * 1e-3)[near]     # 조건이 같으면 가운데에 가까운 곳
             i, name = int(near[score.argmin()]), f"중간{k}"
         stops.append(Stop(
             name, float(center[i]),
             UNDERGROUND if under[i] else ELEVATED if elevated[i] else SURFACE,
-            float(height[i]), float(cost[i]) + (k in (0, c.count - 1)) * c.terminal_building, float(land[i]), float(excess[i]), radius[i]))
+            float(height[i]), float(cost[i]) + (k in (0, len(windows) + 1)) * c.terminal_building,
+            float(land[i]), float(excess[i]), pinned, radius[i]))
     return stops

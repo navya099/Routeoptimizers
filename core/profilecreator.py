@@ -15,7 +15,7 @@ def ground_vip_stations(length: float, spacing: float = 0.0) -> np.ndarray:
 def create_profile(stations, ground, vip_stations, vip_elevations=None,
                    max_grade=0.035, end_elevations=(np.nan, np.nan),
                    terminal_grade: float | None = None, spacing: float = MIN_VIP_DISTANCE,
-                   max_break=None) -> tuple[np.ndarray, np.ndarray]:
+                   max_break=None, fixed=()) -> tuple[np.ndarray, np.ndarray]:
     """
     희망 VIP 를 시공 가능한 종단으로 고친다.
 
@@ -30,7 +30,8 @@ def create_profile(stations, ground, vip_stations, vip_elevations=None,
         end_elevations: 시점, 종점 계획고. nan 이면 지반 + MIN_COVER
         max_grade: 값 하나, 또는 VIP 측점 → 구간별 값
         max_break: VIP 간격 → 기울기 변화 한도. 생략하면 제한하지 않는다
-        terminal_grade: 시종점에서 첫 VIP 까지의 기울기 한도 (승강장). 짧은 노선은 무시
+        terminal_grade: 시종점에서 첫 VIP 까지와 지정 정거장의 기울기 한도 (승강장). 짧은 노선은 무시
+        fixed: 지정 정거장의 측점. 앞뒤 spacing / 2 를 한 기울기로 둔다
     Returns:
         (VIP 측점, VIP 계획고)
     """
@@ -45,25 +46,46 @@ def create_profile(stations, ground, vip_stations, vip_elevations=None,
     e = np.concatenate([[end_elevations[0]], e[order], [end_elevations[1]]])
     e = np.where(np.isnan(e), np.interp(s, stations, ground) + MIN_COVER, e)
 
-    head, tail = [(start, e[0])], [(end, e[-1])]
-    level_ends = terminal_grade is not None and end - start >= 4 * spacing
+    blocks = (level_blocks(end - start, spacing, np.asarray(fixed) - start)
+              if terminal_grade is not None else None)
+    level_ends = blocks is not None
     if level_ends:
-        a, b = start + spacing, end - spacing
-        head.append((a, np.interp(a, s, e)))
-        tail.insert(0, (b, np.interp(b, s, e)))
-    for sta, elev in zip(s, e):
-        if sta - head[-1][0] >= spacing and tail[0][0] - sta >= spacing:
-            head.append((sta, elev))
-    s, e = np.array(head + tail).T
+        blocks = [(start + a, start + b) for a, b in blocks]
+    else:
+        blocks = [(start, start), (end, end)]
+    out = []
+    for (first, a), (b, _) in zip(blocks, blocks[1:]):
+        out += [first, a] if a > first else [a]
+        # 정거장 구간 사이의 자유로운 VIP
+        for sta in s:
+            if sta - out[-1] >= spacing and b - sta >= spacing:
+                out.append(float(sta))
+    first, last = blocks[-1]
+    out += [first, last] if last > first else [last]
+    ends = e[[0, -1]]
+    s, e = np.array(out), np.interp(out, s, e)
+    e[[0, -1]] = ends          # 시종점에 겹친 VIP 가 있어도 정한 높이를 쓴다
 
     grades = max_grade(s) if callable(max_grade) else np.full(len(s) - 1, max_grade)
     if level_ends:
-        grades[[0, -1]] = np.minimum(terminal_grade, grades[[0, -1]])
+        level = np.searchsorted(s, [a for a, _ in blocks])
+        grades[level] = np.minimum(terminal_grade, grades[level])
     e = limit_grade(s, e, grades)
     if max_break is not None and len(s) > 2:
         gaps = np.diff(s)
         e = limit_breaks(s, e, grades, max_break(np.minimum(gaps[:-1], gaps[1:])))
     return s, e
+
+
+def level_blocks(length: float, spacing: float, fixed=()) -> list[tuple[float, float]] | None:
+    """승강장이 놓이는 구간들: 양 끝 한 간격, 지정 정거장을 가운데 둔 한 간격. 자리가 없으면 None."""
+    if length < 4 * spacing:
+        return None
+    blocks = [(0.0, spacing), *((f - spacing / 2, f + spacing / 2) for f in fixed),
+              (length - spacing, length)]
+    if any(b[0] - a[1] < spacing - 1e-6 for a, b in zip(blocks, blocks[1:])):
+        return None
+    return blocks
 
 
 def limit_breaks(stations, elevations, max_grade, limits, rounds: int = 200) -> np.ndarray:

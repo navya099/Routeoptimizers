@@ -19,26 +19,28 @@ _STYLE = (Path(__file__).parent / "comparison_report.css").read_text(encoding="u
 _SCRIPT = (Path(__file__).parent / "comparison_report.js").read_text(encoding="utf-8")
 
 
-def export_comparison_report(entries, start, end, path: Path) -> None:
+def export_comparison_report(entries, start, end, path: Path, vias=()) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(render_comparison_report(entries, start, end), encoding="utf-8")
+    path.write_text(render_comparison_report(entries, start, end, vias), encoding="utf-8")
     logger.info("대안 비교 보고서: %s", path)
 
 
-def render_comparison_report(entries, start, end) -> str:
+def render_comparison_report(entries, start, end, vias=()) -> str:
     """
     Args:
         entries: format_top10 출력. 조건을 지키는 안이 먼저
         start, end: (위도, 경도)
+        vias: 지정 정거장의 (위도, 경도)
     """
     point = "{0[0]:.5f}, {0[1]:.5f}".format
+    through = "".join(f" · 지정 {k} {point(v)}" for k, v in enumerate(vias, start=1))
     return f"""<!DOCTYPE html>
 <html lang="ko"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>노선 대안 비교 보고서</title><style>{_STYLE}</style></head>
 <body><main>
 <h1>노선 대안 비교 보고서</h1>
-<p class="sub">시점 {point(start)} · 종점 {point(end)} (위도, 경도)</p>
+<p class="sub">시점 {point(start)}{through} · 종점 {point(end)} (위도, 경도)</p>
 {_standard(entries[0]["등급"])}
 {_conclusion(entries)}
 <h2>대안 비교</h2>{_table(entries)}
@@ -74,9 +76,10 @@ def _status(entry) -> str:
 
 
 def _standard(c) -> str:
+    designated = f' (위치 지정 {c["지정정거장수"]}개)' if c["지정정거장수"] else ""
     return (f'<p class="sub"><b>{c["이름"]} {c["설계속도"]} km/h</b> 기준으로만 탐색: '
             f'최소곡선반경 {c["최소곡선반경"]:,.0f} m, 최급기울기 {c["최급기울기"]:g}‰, '
-            f'최소종곡선반경 {c["최소종곡선반경"]:,.0f} m, 정거장 {c["정거장수"]}개, 승강장 {c["승강장길이"]:.0f} m'
+            f'최소종곡선반경 {c["최소종곡선반경"]:,.0f} m, 정거장 {c["정거장수"]}개{designated}, 승강장 {c["승강장길이"]:.0f} m'
             f'{". 25‰를 넘으므로 여객전용선으로 본다" if c["여객전용"] else ""}</p>')
 
 
@@ -172,7 +175,7 @@ def _plan(entry, entries) -> str:
     marks = "".join('<circle class="warnmark" cx="{:.1f}" cy="{:.1f}" r="4" data-tip="{}"/>'.format(
         *xy(v["lat"], v["lon"]), html.escape(f'{v["kind"]}: {v["detail"]}')) for v in entry["위반구간"])
     stops = "".join('<circle class="stop" cx="{:.1f}" cy="{:.1f}" r="5" data-tip="{}"/>'.format(
-        *xy(s["lat"], s["lon"]), html.escape(f'{s["name"]} 정거장 ({s["kind"]})'))
+        *xy(s["lat"], s["lon"]), html.escape(f'{s["name"]} 정거장 ({s["kind"]}{", 지정" if s["fixed"] else ""})'))
         for s in entry["정거장목록"])
     return (f'<figure><svg viewBox="0 0 {size} {size}" class="plan" role="img" '
             f'aria-label="대안 {entry["ID"]} 평면">{others}{line(entry, "main")}{stops}{marks}</svg>'

@@ -102,23 +102,42 @@ class Standard:
             limits[touches] = np.minimum(limits[touches], self.max_grade - 0.7 / c.radius)
         return limits
 
-    def for_distance(self, distance: float) -> "Standard":
+    def for_distance(self, *legs: float) -> "Standard":
         """
-        시종점 거리에 정거장을 모두 둘 수 있게 종단 변화점 간격을 맞춘 기준.
+        정거장을 모두 둘 수 있게 종단 변화점 간격을 맞춘 기준.
 
+        Args:
+            legs: 시점, 지정 정거장, 종점 사이의 직선거리. 지정 정거장이 없으면 하나
         Raises:
-            OptionError: 정거장 사이가 너무 짧을 때
+            OptionError: 정거장 수가 지정한 것보다 적거나 정거장 사이가 너무 짧을 때
         """
-        between = distance / (self.costs.station.count - 1)
+        extra = self.costs.station.count - len(legs) - 1
+        if extra < 0:
+            raise OptionError(f"정거장 수는 시종점과 지정한 정거장을 합한 "
+                              f"{len(legs) + 1}개 이상이어야 합니다")
         if self.costs.station.count == 2:
             return self
-        shortest = self._straight_grade + 0.02 * self.vertical_radius    # 기울기 변화 20 permil 의 종곡선
-        if between < 2.5 * shortest:
-            most = 1 + int(distance // (2.5 * shortest))
+        between = min(leg / (n + 1) for leg, n in zip(legs, spread(legs, extra)))
+        shortest = 2.5 * (self._straight_grade + 0.02 * self.vertical_radius)    # 기울기 변화 20 permil 의 종곡선
+        if len(legs) > 1 and min(legs) < shortest:
+            raise OptionError(
+                f"지정한 정거장이 이웃 정거장이나 시종점에서 {min(legs):,.0f} m 떨어져 너무 가깝습니다. "
+                f"{self.name}는 {shortest:,.0f} m 이상이어야 합니다")
+        if between < shortest:
+            most = 1 + sum(max(1, int(leg // shortest)) for leg in legs)
             raise OptionError(
                 f"정거장 간격이 너무 짧습니다. {self.name}는 이 구간에 정거장을 "
-                f"{max(most, 2)}개까지 둘 수 있습니다 (시종점 포함)")
+                f"{most}개까지 둘 수 있습니다 (시종점 포함)")
         return replace(self, vip_spacing=min(self.vip_spacing, between / 2.5))
+
+
+def spread(legs, extra: int) -> list[int]:
+    """자동으로 둘 정거장 extra 개를, 간격이 가장 긴 구간부터 나눠 준 구간별 개수."""
+    counts = [0] * len(legs)
+    for _ in range(max(extra, 0)):
+        k = max(range(len(legs)), key=lambda i: legs[i] / (counts[i] + 1))
+        counts[k] += 1
+    return counts
 
 
 def class_names() -> list[str]:

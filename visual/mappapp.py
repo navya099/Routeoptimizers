@@ -35,6 +35,9 @@ class MapVisualizer(tk.Tk):
         super().__init__()
         self.end_scatter = None
         self.start_scatter = None
+        self.vias = []            # 지정 정거장 (EPSG:3857). 지나는 순서대로
+        self.via_scatter = None
+        self.via_labels = []
         self.dragging_target = None
         self.dragging_index = None
         self.points = []   # 리스트로 초기화
@@ -54,6 +57,7 @@ class MapVisualizer(tk.Tk):
 
         # 이벤트 등록
         self.canvas.mpl_connect('pick_event', self.on_pick)
+        self.canvas.mpl_connect('button_press_event', self.on_press)
         self.canvas.mpl_connect('motion_notify_event', self.on_drag)
         self.canvas.mpl_connect('button_release_event', self.on_release)
 
@@ -78,6 +82,12 @@ class MapVisualizer(tk.Tk):
         self._class_box.bind("<<ComboboxSelected>>", self._fill_options)
         self._fill_options()
 
+        # 지정 정거장. 켜 두면 지도를 누를 때마다 지나는 순서대로 더한다
+        self._adding = tk.BooleanVar(value=False)
+        ttk.Checkbutton(control, text="지도에서 정거장 지정", variable=self._adding).pack(
+            side=tk.LEFT, padx=(10, 2))
+        ttk.Button(control, text="지정 지우기", command=self.clear_vias).pack(side=tk.LEFT)
+
         #초기 포인트 지정
         self.start = 14135232.111179,4518422.053022 #서울
         self.end = 14149229.343401,4506939.479597 #수서
@@ -97,6 +107,30 @@ class MapVisualizer(tk.Tk):
         self._options["station_count"].set(str(station.count))
         self._options["platform_length"].set(f"{station.platform_length:g}")
         self._options["max_grade"].set(f"{standard.max_grade * 1000:g}")
+        self._raise_station_count()
+
+    def _raise_station_count(self):
+        """정거장 수를 시종점과 지정 정거장을 합한 수 이상으로 맞춘다."""
+        count = self._options["station_count"]
+        if count.get().strip().isdigit() and int(count.get()) < len(self.vias) + 2:
+            count.set(str(len(self.vias) + 2))
+
+    def on_press(self, event):
+        """지정 모드에서 빈 곳을 누르면 정거장을 더한다. 지도 이동/확대 중에는 무시한다."""
+        if (not self._adding.get() or event.button != 1 or event.xdata is None
+                or self.toolbar.mode or self.dragging_index is not None):
+            return
+        self.vias.append((event.xdata, event.ydata))
+        self._raise_station_count()
+        self._redraw_partial()
+
+    def clear_vias(self):
+        count = self._options["station_count"]
+        if count.get().strip() == str(len(self.vias) + 2):     # 지정한 만큼만 두던 중
+            standard = load_standard(self._classes[self._class_box.get()])
+            count.set(str(standard.costs.station.count))
+        self.vias.clear()
+        self._redraw_partial()
 
     def _read_options(self) -> dict:
         """입력란의 값. 비었으면 등급의 기본값(None). 숫자가 아니면 ValueError."""
@@ -114,6 +148,8 @@ class MapVisualizer(tk.Tk):
         start = (start_lonlat[1], start_lonlat[0])
         end = (end_lonlat[1], end_lonlat[0])
 
+        vias = [(lat, lon) for lon, lat in
+                (convert_coordinates(v, 3857, 4326) for v in self.vias)]
         line_class = self._classes[self._class_box.get()]   # 위젯은 메인 스레드에서만 읽는다
         try:
             options = self._read_options()
@@ -128,7 +164,7 @@ class MapVisualizer(tk.Tk):
                 top = run_main_process(
                     start, end,
                     n_candidates=30, n_generations=50, top_n=10, chain=25,
-                    line_class=line_class, **options,
+                    line_class=line_class, vias=vias, **options,
                 )
                 self._result_queue.put(("ok", top))
             except Exception as e:
@@ -163,6 +199,11 @@ class MapVisualizer(tk.Tk):
             print(f'시작 좌표 : {self.start[0]},{self.start[1]}')# 항상 0
             return
 
+        if event.artist == self.via_scatter:
+            self.dragging_target = "via"
+            self.dragging_index = event.ind[0]
+            return
+
         # 끝점인지 확인
         if event.artist == self.end_scatter:
             self.dragging_target = "end"
@@ -190,6 +231,8 @@ class MapVisualizer(tk.Tk):
             self.start = (event.xdata, event.ydata)
         elif self.dragging_target == "end":
             self.end = (event.xdata, event.ydata)
+        elif self.dragging_target == "via":
+            self.vias[self.dragging_index] = (event.xdata, event.ydata)
 
         # 지도 제외 부분 갱신
         self._redraw_partial()
@@ -206,6 +249,10 @@ class MapVisualizer(tk.Tk):
         if self.end_scatter:
             self.end_scatter.remove()
             self.end_scatter = None
+        for artist in (self.via_scatter, *self.via_labels):
+            if artist:
+                artist.remove()
+        self.via_scatter, self.via_labels = None, []
 
         # 다시 그림 (지도는 건드리지 않음)
         self._draw_segments()
@@ -300,6 +347,13 @@ class MapVisualizer(tk.Tk):
         x, y = self.end
         self.end_scatter = self.ax.scatter(x, y, color='blue', marker='x', s=60,
                                              zorder=6, picker=5)
+
+        self.via_scatter, self.via_labels = None, []
+        if self.vias:
+            self.via_scatter = self.ax.scatter(*zip(*self.vias), color='white', edgecolors='black',
+                                               linewidths=2, s=160, zorder=6, picker=5)
+            self.via_labels = [self.ax.text(*v, str(k), ha='center', va='center', zorder=7)
+                               for k, v in enumerate(self.vias, start=1)]
 
         self.ax.set_aspect('equal', adjustable='datalim')
         self.ax.grid(False)

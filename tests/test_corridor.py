@@ -72,6 +72,7 @@ def test_study_area_contains_margin():
 class FakeRoute:
     def __init__(self, bulge):
         self.tm_coords = [START, (206000.0, 550000.0 + bulge), END]
+        self.direct_distance = 12000.0
 
 
 def candidate(fitness, bulge):

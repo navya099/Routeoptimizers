@@ -17,12 +17,15 @@
         #summary tbody tr { cursor:pointer; }
         #summary tbody tr:hover { background:#f3f3f3; }
         input[type=number] { width:5em; }
+        .via-icon { background:#fff; border:3px solid #000; border-radius:50%; text-align:center; font-weight:bold; line-height:20px; }
         #profile_canvas { width:100%; height:300px; }
     </style>
 </head>
 <body>
     <h2>최적 노선 시각화</h2>
     <div id="map"></div>
+    <p id="guide">지도를 눌러 시점, 종점을 차례로 지정하세요. 그다음 누르는 곳은 노선이 꼭 지나야 할 중간 정거장이 됩니다
+        (지나는 순서대로). 표시를 끌면 옮겨지고, 정거장 표시를 누르면 지울 수 있습니다.</p>
     <label for="lineClass">노선 등급</label>
     <select id="lineClass"></select>
     <label>정거장 수(시종점 포함) <input id="stationCount" type="number" min="2" max="100" step="1"></label>
@@ -53,7 +56,44 @@ const CROSSING_COLORS = {'하천/호수':'deepskyblue', '하천':'deepskyblue', 
 let profileChart = null;
 let alignmentData = []; // 전역 저장
 
-// 클릭으로 시작점/끝점 지정
+// 지정 정거장. 지나는 순서대로
+let vias = [];      // [{marker}]
+let defaultStations = 2;    // 고른 등급의 기본 정거장 수
+function numberVias(){
+    vias.forEach((v, k) => v.marker.setIcon(L.divIcon({
+        className:'via-icon', html:String(k + 1), iconSize:[26, 26], iconAnchor:[13, 13]})));
+}
+// 정거장 수는 시종점과 지정 정거장을 합한 것보다 적을 수 없다
+function raiseStationCount(){
+    const input = document.getElementById('stationCount');
+    const least = vias.length + 2;
+    input.min = least;
+    if(input.value !== '' && Number(input.value) < least) input.value = least;
+}
+function addVia(latlng){
+    const via = { marker: L.marker(latlng, {draggable:true, zIndexOffset:1000}) };
+    vias.push(via);
+    numberVias();
+    via.marker.addTo(map);
+    const box = document.createElement('div');
+    const button = document.createElement('button');
+    button.textContent = '이 정거장 지우기';
+    button.addEventListener('click', () => {
+        map.removeLayer(via.marker);
+        // 지정한 만큼만 두던 중이면 정거장 수도 함께 줄인다
+        const input = document.getElementById('stationCount');
+        if(Number(input.value) === vias.length + 2)
+            input.value = Math.max(defaultStations, vias.length + 1);
+        vias = vias.filter(v => v !== via);
+        numberVias();
+        raiseStationCount();
+    });
+    box.append(button);
+    via.marker.bindPopup(box);
+    raiseStationCount();
+}
+
+// 클릭으로 시작점/끝점, 이어서 지정 정거장
 map.on('click', function(e){
     if (!start) {
         start = [e.latlng.lat, e.latlng.lng];
@@ -81,6 +121,8 @@ map.on('click', function(e){
         }).addTo(map);  // <= 여기 필수
         endMarker.bindPopup('끝점<br>' + end.toString());
         endMarker.on('dragend', function(ev){ end = [ev.target.getLatLng().lat, ev.target.getLatLng().lng]; });
+    } else {
+        addVia(e.latlng);
     }
 });
 
@@ -145,8 +187,8 @@ function gapText(c){
 function showStops(stops){
     stops.forEach(s => {
         L.circleMarker([s.lat, s.lon], {
-            radius:10, color:'black', weight:3, fillColor:'white', fillOpacity:1
-        }).bindPopup(`정거장 ${s.name} (${s.kind})<br>
+            bubblingMouseEvents:false, radius:10, color:'black', weight:3, fillColor:'white', fillOpacity:1
+        }).bindPopup(`정거장 ${s.name} (${s.kind}${s.fixed ? ', 위치 지정' : ''})<br>
             STA ${s.station.toFixed(0)} m<br>
             계획고-지반고 ${s.height.toFixed(1)} m<br>
             ${s.radius == null ? '' : `곡선 승강장 R ${s.radius.toFixed(0)} m<br>`}
@@ -158,7 +200,7 @@ function showCrossings(gis){
     if(!gis) return;
     gis.crossings.forEach(c => {
         L.circleMarker([c.lat, c.lon], {
-            radius:6, color:'black', weight:1, fillColor:CROSSING_COLORS[c.kind] || 'gray', fillOpacity:1
+            bubblingMouseEvents:false, radius:6, color:'black', weight:1, fillColor:CROSSING_COLORS[c.kind] || 'gray', fillOpacity:1
         }).bindPopup(`${c.kind} ${esc(c.name || c.cls)}<br>
             STA ${c.station.toFixed(0)} m, 폭 ${c.length.toFixed(0)} m<br>
             ${c.structure}, 계획고-지반고 ${c.height.toFixed(1)} m${gapText(c)}`).addTo(crossingLayer);
@@ -183,6 +225,8 @@ fetch('/api/classes').then(r => r.json()).then(data => {
     const fill = () => {
         const chosen = data.classes.find(c => c.name === select.value);
         for (const [key, id] of Object.entries(OPTION_INPUTS)) document.getElementById(id).value = chosen[key];
+        defaultStations = chosen.station_count;
+        raiseStationCount();
     };
     select.addEventListener('change', fill);
     fill();
@@ -242,7 +286,8 @@ document.getElementById('computeBtn').addEventListener('click', async function()
         const response = await fetch('/api/compute', {
             method:'POST',
             headers:{'Content-Type':'application/json'},
-            body: JSON.stringify({ start, end, line_class: document.getElementById('lineClass').value, ...options })
+            body: JSON.stringify({ start, end, vias: vias.map(v => [v.marker.getLatLng().lat, v.marker.getLatLng().lng]),
+                line_class: document.getElementById('lineClass').value, ...options })
         });
         const data = await response.json();
         if(!response.ok) throw new Error(data.message || data.error);
@@ -264,6 +309,7 @@ document.getElementById('computeBtn').addEventListener('click', async function()
         const color = colors[idx % colors.length];
         const poly = L.polyline(a.coords, {
             color: color, weight:5, opacity:0.7,
+            bubblingMouseEvents: false,      // 누른 것이 정거장 추가로 번지지 않게
             dashArray: a.위반구간.length ? '10 8' : null     // 협의·보완이 필요한 안은 점선
         })
             .addTo(map)

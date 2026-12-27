@@ -14,11 +14,12 @@ from myalignment.rail.rail_alignment import RailAlignment
 from myalignment.utils import CurveDirection
 
 from core.curveadjuster import fit_curves
-from core.profilecreator import create_profile, ground_vip_stations
+from core.profilecreator import create_profile, ground_vip_stations, level_blocks
 from core.profile_optimizer import optimize_profile
 from core.route import Route, find_curves
 from core.sections import SiteSamples, build_sections, to_structures
 from core.standards import Standard, load_standard
+from core.waypoints import along_guide, via_stations
 from xref.srtm30 import SrtmDEM30
 from xref.utils.coordinate_utils import convert_coordinates
 
@@ -30,12 +31,13 @@ MAX_TERMINAL_HEIGHT = 15.0    # 시종점 최대 높이 (m)
 
 class RouteBuilder:
     def __init__(self, dem=None, chain: float = 25, site=None, costs=None,
-                 standard: Standard | None = None):
+                 standard: Standard | None = None, vias=()):
         """
         Args:
             site: gis.site.SiteMap. None 이면 지형만 고려한다.
             standard: 노선 등급 기준. 생략하면 기본 등급
             costs: 생략하면 등급의 단가
+            vias: 지정 정거장의 TM 좌표. 지나는 순서대로
         """
         # get_elevations(coords) 를 가진 객체면 무엇이든 주입 가능
         self.dem = dem if dem is not None else SrtmDEM30()
@@ -43,6 +45,7 @@ class RouteBuilder:
         self.site = site
         self.standard = standard or load_standard()
         self.costs = costs or self.standard.costs
+        self.vias = tuple(map(tuple, vias))
         self.height_step = 2.0      # 종단 최적화의 높이 간격 (optimize_profile)
 
     def build(self, ip_coords, radii, vips=None) -> Route | None:
@@ -53,7 +56,7 @@ class RouteBuilder:
             vips: (진행도, 계획고) 목록. 진행도 0 과 1 은 시종점.
                 생략하면 사업비가 가장 적은 종단을 찾는다
         Returns:
-            곡선이나 종곡선을 배치할 수 없으면 None
+            곡선이나 종곡선을 배치할 수 없거나 지정 정거장을 지나지 못하면 None
         """
         alignment = self.build_alignment(ip_coords, radii, self.standard)
         if alignment is None:
@@ -62,6 +65,10 @@ class RouteBuilder:
         stations = sample_stations(alignment.length, self.chain)
         points = [alignment.point_at(s) for s in stations]
         tm_coords = [(p.x, p.y) for p in points]
+        fixed = via_stations(tm_coords, stations, self.vias)
+        if fixed is None or (fixed and level_blocks(
+                stations[-1], self.standard.vip_spacing, fixed) is None):
+            return None
         wgs_coords = convert_coordinates(tm_coords, 5186, 4326)
         ground = self.dem.get_elevations(wgs_coords)
 
@@ -75,13 +82,14 @@ class RouteBuilder:
         if vips is None:
             found = optimize_profile(stations, ground, samples, crossings, self.costs, self.standard,
                                      max_terminal_height=MAX_TERMINAL_HEIGHT,
-                                     height_step=self.height_step, curves=curves)
+                                     height_step=self.height_step, curves=curves,
+                                     fixed=fixed)
             vip_stations, vip_elevs = found or (
                 ground_vip_stations(stations[-1], self.standard.vip_spacing), None)
             ends = (vip_elevs[0], vip_elevs[-1]) if found else (np.nan, np.nan)
         else:
             # 노선이 잠시 되돌아가는 곳에서도 진행도가 줄지 않게 한다
-            along = np.maximum.accumulate(progress(tm_coords, ip_coords[0], ip_coords[-1]))
+            along = np.maximum.accumulate(self.progress(tm_coords, stations, fixed))
             where, vip_elevs = np.array(vips, dtype=float).reshape(-1, 2).T
             vip_stations = np.interp(where, along, stations)
             ends = self._terminal_elevations(where, vip_elevs, ground)
@@ -89,7 +97,8 @@ class RouteBuilder:
             stations, ground, vip_stations, vip_elevs, end_elevations=ends,
             max_grade=lambda s: self.standard.grade_limits(s, curves),
             terminal_grade=self.costs.station.max_grade,
-            spacing=self.standard.vip_spacing, max_break=self.standard.max_break)
+            spacing=self.standard.vip_spacing, max_break=self.standard.max_break,
+            fixed=fixed)
         profile = self._vertical_curves(vip_stations, vip_elevs)
         if profile is None:
             return None
@@ -107,7 +116,14 @@ class RouteBuilder:
             tm_coords=tm_coords, wgs_coords=wgs_coords,
             ground_elevs=ground, design_elevs=design,
             sections=sections, crossings=crossings, standard=self.standard,
+            vias=self.vias, via_stations=fixed,
         )
+
+    def progress(self, tm_coords, stations, fixed) -> np.ndarray:
+        """측점별 진행도. 지정 정거장이 있으면 그 사이의 연장 비율로 정한다."""
+        if not fixed:
+            return progress(tm_coords, tm_coords[0], tm_coords[-1])
+        return along_guide(stations, stations[-1], fixed, (tm_coords[0], *self.vias, tm_coords[-1]))
 
     def _vertical_curves(self, stations, elevations) -> Profile | None:
         """VIP 에 종곡선을 넣은 계획 종단. 종곡선이 겹치면 None."""

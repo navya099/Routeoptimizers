@@ -1,7 +1,5 @@
 # ga/diversity.py
 """서로 다른 대안 고르기."""
-import math
-
 import numpy as np
 import shapely
 
@@ -15,7 +13,7 @@ MIN_SCORE = 0.7           # 최고 점수의 이 비율에 못 미치면 대안�
 def differs(route, other) -> bool:
     """두 노선이 서로 다른 노선대를 지나는지."""
     a, b = shapely.LineString(route.tm_coords), shapely.LineString(other.tm_coords)
-    limit = separation(math.dist(route.tm_coords[0], route.tm_coords[-1]))
+    limit = separation(route.direct_distance)
     points = shapely.line_interpolate_point(a, np.linspace(0, 1, SAMPLES), normalized=True)
     return float((shapely.distance(points, b) > limit).mean()) >= MIN_DIFFERENT
 

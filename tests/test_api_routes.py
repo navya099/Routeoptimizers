@@ -114,6 +114,17 @@ class TestApiRoutes(unittest.TestCase):
         self.assertEqual(r.status_code, 400)
         self.assertIn("최급기울기", r.get_json()["message"])
 
+    def test_vias(self):
+        body = {"start": [37.5, 127.0], "end": [37.6, 127.1]}
+        with (patch("web.api_routes.compute") as mock_compute,
+              patch("web.api_routes.render_comparison_report", return_value="")):
+            mock_compute.return_value.top = []
+            self.client.post("/api/compute", json={**body, "vias": [[37.55, 127.05]]})
+            self.assertEqual(mock_compute.call_args.kwargs["vias"], [(37.55, 127.05)])
+            for wrong in ("37.5", [37.5, 127], [["a", 1]], [[37.5, 127.0]] * 21, {"a": 1}):
+                r = self.client.post("/api/compute", json={**body, "vias": wrong})
+                self.assertEqual(r.status_code, 400, wrong)
+
     def test_compute_exception(self):
         with patch("web.api_routes.compute", side_effect=RuntimeError("boom")):
             r = self.client.post("/api/compute", json={

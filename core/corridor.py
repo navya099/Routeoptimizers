@@ -18,7 +18,7 @@ from core.evaluate import track_per_km
 from core.profile_optimizer import height_table
 from core.profilecreator import MIN_COVER
 from core.sections import SiteSamples
-from core.stops import underground_cost
+from core.stops import structure_cost
 from xref.utils.coordinate_utils import convert_coordinates
 
 logger = logging.getLogger(__name__)
@@ -77,8 +77,9 @@ class CorridorFinder:
         # 산자락에서는 갱구가 저절로 생기므로 싸다
         relief = np.abs(smooth - ground)
         self.ramp = RAMP_COST * np.clip(1 - relief / 12.0, 0.1, 1.0)
-        self.underground_station = float(underground_cost(TUNNEL_BELOW, costs.station)
-                                         - costs.station.surface[1] - costs.station.surface_building)
+        self.underground_station = float(
+            structure_cost(-TUNNEL_BELOW, True, False, True, costs.station)
+            - structure_cost(MIN_COVER, False, False, True, costs.station))
 
     def find(self, count: int) -> list[np.ndarray]:
         """서로 다른 회랑의 중심선(TM). 싼 순서."""

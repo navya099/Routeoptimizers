@@ -39,6 +39,7 @@ def render_comparison_report(entries, start, end) -> str:
 <body><main>
 <h1>노선 대안 비교 보고서</h1>
 <p class="sub">시점 {point(start)} · 종점 {point(end)} (위도, 경도)</p>
+{_standard(entries[0]["등급"])}
 {_conclusion(entries)}
 <h2>대안 비교</h2>{_table(entries)}
 <h2>사업비 구성</h2>{_cost_chart(entries)}
@@ -53,7 +54,7 @@ _NOTES = """<ul>
 <li>건물 보상 단가는 가정값이다. 공시지가를 반영하면 순위가 바뀔 수 있다.</li>
 <li>기존 지하시설의 높이는 역별 실측 심도를 보간하거나 평균 심도로 추정한 값이다.</li>
 <li>하천 여유고는 계획홍수위가 아니라 지형 자료(SRTM)의 수면 높이를 기준으로 한다.</li>
-<li>완화곡선, 종곡선, 캔트는 아직 설계에 반영하지 않았다.</li>
+<li>등급 기준은 KDI 세부지침 표 III-48(철도의 건설기준에 관한 규정)을 따른다. 터널과 교량 단가는 200km/h 를 넘는 단면의 자료가 없어 모든 등급에 같은 값을 쓰므로, 준고속철도와 고속철도 사업비는 실제보다 적을 수 있다.</li>
 <li>지도 데이터 © OpenStreetMap contributors</li></ul>"""
 
 
@@ -70,6 +71,12 @@ def _number(value, digits: int) -> str:
 def _status(entry) -> str:
     ok = entry["판정"] == COMPLIANT
     return f'<span class="status {"ok" if ok else "warn"}">{"✓" if ok else "⚠"} {entry["판정"]}</span>'
+
+
+def _standard(c) -> str:
+    return (f'<p class="sub"><b>{c["이름"]} {c["설계속도"]} km/h</b> 기준으로만 탐색: '
+            f'최소곡선반경 {c["최소곡선반경"]:,.0f} m, 최급기울기 {c["최급기울기"]:g}‰, '
+            f'최소종곡선반경 {c["최소종곡선반경"]:,.0f} m, 승강장 {c["승강장길이"]:.0f} m</p>')
 
 
 def _conclusion(entries) -> str:
@@ -175,7 +182,7 @@ def _plan(entry, entries) -> str:
 def _profile(entry) -> str:
     """지반과 계획고. 터널과 교량 구간은 아래 띠로 표시한다."""
     left, top, w, h = 44, 8, 520, 170
-    ground, design = _thin(entry["grounds"], 260), entry["fls"]
+    ground, design = _thin(entry["grounds"], 260), _thin(entry["fls"], 260)
     length = entry["노선연장"]
     elevations = [z for _, z in ground] + [z for _, z in design]
     step = _nice_step(max(elevations) - min(elevations))

@@ -5,7 +5,7 @@ import pytest
 
 from core.route_builder import progress
 from ga.genes import (
-    MAX_RADIUS, MIN_RADIUS, Genes, crossover, drop_sharp_ips, mutate_plan, mutate_profile,
+    MAX_RADIUS, Genes, crossover, drop_sharp_ips, mutate_plan, mutate_profile,
 )
 
 A = Genes(((0, 0), (1000, 50), (2000, -50), (3000, 20), (10000, 0)), (1100., 1200., 1300.),
@@ -48,27 +48,27 @@ def test_crossover(p1, p2):
 
 
 def test_mutate_plan():
-    child = mutate_plan(A, rate=1.0, distance=500)
+    child = mutate_plan(A, rate=1.0, distance=500, min_radius=600.0)
     assert (child.ips[0], child.ips[-1]) == (A.ips[0], A.ips[-1])
     for before, after in zip(A.ips[1:-1], child.ips[1:-1]):
         assert before != after
         assert max(abs(before[0] - after[0]), abs(before[1] - after[1])) <= 500
     assert child.radii != A.radii
-    assert mutate_plan(A, rate=0.0, distance=500) == A
+    assert mutate_plan(A, rate=0.0, distance=500, min_radius=600.0) == A
 
 
 def test_moved_ip_reoptimizes_profile():
-    assert mutate_plan(A, 1.0, 500).vips is None
-    assert mutate_plan(A, 0.0, 500).vips == A.vips
+    assert mutate_plan(A, 1.0, 500, 600.0).vips is None
+    assert mutate_plan(A, 0.0, 500, 600.0).vips == A.vips
 
 
 def test_radius_stays_in_range():
-    genes = Genes(((0, 0), (1000, 50), (2000, 0)), (MIN_RADIUS,))
+    genes = Genes(((0, 0), (1000, 50), (2000, 0)), (600.0,))
     seen = set()
     for _ in range(300):
-        genes = mutate_plan(genes, 1.0, 1)
+        genes = mutate_plan(genes, 1.0, 1, 600.0)
         seen.add(genes.radii[0])
-    assert min(seen) >= MIN_RADIUS and max(seen) <= MAX_RADIUS and len(seen) > 50
+    assert min(seen) >= 600.0 and max(seen) <= MAX_RADIUS and len(seen) > 50
 
 
 def test_mutate_profile():

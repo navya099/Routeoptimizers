@@ -4,6 +4,7 @@ from itertools import pairwise
 import numpy as np
 import pytest
 
+from core.standards import load_standard
 from core.costs import load_costs
 from core.evaluate import Evaluator
 from core.profile_optimizer import optimize_profile
@@ -17,7 +18,7 @@ N = len(STATIONS) - 1
 
 
 def solve(ground, site=None, crossings=(), costs=COSTS):
-    return optimize_profile(STATIONS, ground, site or SiteSamples.empty(N), crossings, costs)
+    return optimize_profile(STATIONS, ground, site or SiteSamples.empty(N), crossings, costs, load_standard())
 
 
 def at(solution, station):
@@ -66,7 +67,7 @@ def test_intermediate_station_is_on_gentle_grade():
 
 
 def test_unusable_cases_return_none():
-    assert optimize_profile(STATIONS[:41], np.full(41, 50.0), SiteSamples.empty(40), [], COSTS) is None
+    assert optimize_profile(STATIONS[:41], np.full(41, 50.0), SiteSamples.empty(40), [], COSTS, load_standard()) is None
     cliff = np.where(STATIONS < 5000, 0.0, 900.0)             # 35 permil 로 오를 수 없다
     assert solve(cliff) is None
 

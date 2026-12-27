@@ -28,6 +28,8 @@ communication = 2240
 count = 3               # 시종점 포함. 중간 정거장은 등간격 위치 주변의 유리한 곳에 둔다
 surface = [11300, 15600]        # 표 III-81 토공부 전동차전용 2홈 2선 [일반부, 도시부]
 elevated = [53500, 74900]       # 표 III-81 교량부 2홈 2선
+terminal_building = 0           # 시종점 역사가 중간역보다 더 드는 비용
+communication = 0               # 역당 통신설비. 도시철도는 track.communication 에 포함
 surface_building = 6580         # 표 III-86 전동차전용 지상 역사
 elevated_building = 5690        # 표 III-86 전동차전용 선하 역사
 # 지하정거장: 표 III-123 10량 200m 의 개착 2~5층 공사비. 깊이는 서울교통공사 역사심도정보에서
@@ -39,6 +41,7 @@ underground_area = 10000.0      # [임시] 지하 역사 연면적 (m2)
 open_cut_depth = 8.0            # [임시] 터널이 아니어도 승강장이 이보다 깊으면 지하로 본다 (m)
 half_width = 15.0               # [임시] 정거장 부지 폭의 절반 (m). 이 안의 건물을 보상
 platform_length = 200.0         # 10량 기준 승강장 길이 (m)
+priced_platform = 200.0         # 위 정거장 단가의 기준 승강장 길이 (m). 길이에 비례해 조정
 max_grade = 0.008               # 승강장 최대 기울기 (도시철도건설규칙 8 permil)
 grade_penalty = 1000            # 초과 1 permil 당 벌점
 search_ratio = 0.25             # 중간 정거장을 옮길 수 있는 범위 / 정거장 간격

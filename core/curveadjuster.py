@@ -1,60 +1,60 @@
 # core/curveadjuster.py
-"""이웃 곡선이 겹치지 않도록 반경을 조정한다. 형상 생성은 MyAlignment 담당."""
-import logging
+"""완화곡선까지 넣은 곡선이 이웃과 겹치지 않도록 반경을 정한다. 형상 생성은 MyAlignment 담당."""
 import math
 
-logger = logging.getLogger(__name__)
+from core.standards import Standard
+
+ROUND_TO = 10.0           # 반경 단위 (m)
 
 
-def adjust_radii(coords, radii, *, min_arc_to_arc_distance: float = 100.0,
-                 min_radius: float = 600, decrement: float = 500,
-                 max_iterations: int = 200) -> list[float] | None:
+def tangent_length(radius: float, spiral: float, turn: float) -> float:
+    """IP 에서 완화곡선 시점까지의 거리 (클로소이드). turn: 교각 (rad)."""
+    shift = spiral ** 2 / (24 * radius) - spiral ** 4 / (2688 * radius ** 3)
+    ahead = spiral / 2 - spiral ** 3 / (240 * radius ** 2)
+    return (radius + shift) * math.tan(turn / 2) + ahead
+
+
+def smallest_radius(turn: float, standard: Standard) -> float:
+    """원곡선이 최소 길이를 확보하는 가장 작은 반경."""
+    radius = standard.min_radius
+    while radius * turn - standard.spiral_length(radius) < standard.min_element:
+        needed = (standard.min_element + standard.spiral_length(radius)) / turn
+        radius = max(radius + ROUND_TO, math.ceil(needed / ROUND_TO) * ROUND_TO)
+    return radius
+
+
+def turns(coords) -> list[float]:
+    """중간 IP 별 교각 (rad)."""
+    azimuths = [math.atan2(b[1] - a[1], b[0] - a[0]) for a, b in zip(coords, coords[1:])]
+    return [abs(math.remainder(b - a, math.tau)) for a, b in zip(azimuths, azimuths[1:])]
+
+
+def fit_curves(coords, radii, standard: Standard) -> tuple[list[float] | None, int | None]:
     """
-    곡선 사이와 시점 앞 직선이 min_arc_to_arc_distance 이상이고
-    마지막 곡선이 종점을 넘지 않을 때까지 반경을 줄인다.
+    곡선 사이와 시종점 앞뒤에 standard.min_element 이상의 직선이 남도록 반경을 정한다.
 
     Args:
-        coords: BP, IP..., EP. 모든 IP 는 교각이 0 이 아니어야 한다.
-        radii: IP 별 초기 반경
+        coords: BP, IP..., EP. 모든 IP 는 교각이 0 이 아니어야 한다
+        radii: IP 별 희망 반경
     Returns:
-        조정된 반경. 최소반경으로도 해소되지 않으면 None.
+        (반경, None). 배치할 수 없으면 (None, 빼면 도움이 되는 중간 IP 의 번호)
     """
     if len(radii) != len(coords) - 2:
         raise ValueError(f"길이 불일치: radii={len(radii)}, IP={len(coords) - 2}")
-    radii = list(radii)
     n = len(radii)
-    if n == 0:
-        return radii
-
     legs = [math.dist(a, b) for a, b in zip(coords, coords[1:])]
-    azimuths = [math.atan2(b[1] - a[1], b[0] - a[0]) for a, b in zip(coords, coords[1:])]
-    # 단위 반경당 접선장 tan(IA/2)
-    tangents = [
-        math.tan(abs(math.remainder(b - a, math.tau)) / 2)
-        for a, b in zip(azimuths, azimuths[1:])
-    ]
+    turn = turns(coords)
+    lowest = [smallest_radius(t, standard) for t in turn]
+    radii = [max(r, low) for r, low in zip(radii, lowest)]
+    tangents = [tangent_length(r, standard.spiral_length(r), t) for r, t in zip(radii, turn)]
 
-    def reduce(i):
-        radii[i] = max(radii[i] - decrement, min_radius)
-
-    for _ in range(max_iterations):
-        before = list(radii)
-        tl = [r * t for r, t in zip(radii, tangents)]
-        ok = True
-        for i in range(n):
-            if i < n - 1 and legs[i + 1] - tl[i] - tl[i + 1] < min_arc_to_arc_distance:
-                reduce(i if radii[i] >= radii[i + 1] else i + 1)
-            elif i == 0 and legs[0] - tl[0] < min_arc_to_arc_distance:
-                reduce(0)
-            elif i == n - 1 and legs[-1] - tl[-1] < 0:
-                reduce(n - 1)
-            else:
-                continue
-            ok = False
-        if ok:
-            return radii
-        if radii == before:   # 이미 최소반경 → 더 반복해도 해소 불가
-            break
-
-    logger.debug("곡선 배치 불가")
-    return None
+    for j, leg in enumerate(legs):
+        sides = [i for i in (j - 1, j) if 0 <= i < n]        # 이 직선에 접하는 곡선
+        while sum(tangents[i] for i in sides) + standard.min_element > leg:
+            free = [i for i in sides if radii[i] > lowest[i]]
+            if not free:
+                return None, min(sides, key=lambda i: turn[i]) if sides else None
+            i = max(free, key=lambda i: radii[i])
+            radii[i] = max(lowest[i], math.floor(radii[i] * 0.9 / ROUND_TO) * ROUND_TO)
+            tangents[i] = tangent_length(radii[i], standard.spiral_length(radii[i]), turn[i])
+    return radii, None

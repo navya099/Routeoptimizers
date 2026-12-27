@@ -2,18 +2,22 @@
 """IP 와 반경 → Route."""
 import logging
 import math
+from dataclasses import replace
 
 import numpy as np
 from myalignment.alignment import Alignment
+from myalignment.cant.curve import CantCriticalStation, CantCurve
 from myalignment.exception.alignment_error import AlignmentError
 from myalignment.profile import Profile, ProfileType
+from myalignment.rail.rail_alignment import RailAlignment
+from myalignment.utils import CurveDirection
 
-from core.costs import load_costs
-from core.curveadjuster import adjust_radii
+from core.curveadjuster import fit_curves
 from core.profilecreator import create_profile, ground_vip_stations
 from core.profile_optimizer import optimize_profile
-from core.route import Route
+from core.route import Route, find_curves
 from core.sections import SiteSamples, build_sections, to_structures
+from core.standards import Standard, load_standard
 from xref.srtm30 import SrtmDEM30
 from xref.utils.coordinate_utils import convert_coordinates
 
@@ -24,16 +28,20 @@ MAX_TERMINAL_HEIGHT = 15.0    # 시종점 최대 높이 (m)
 
 
 class RouteBuilder:
-    def __init__(self, dem=None, chain: float = 25, site=None, costs=None):
+    def __init__(self, dem=None, chain: float = 25, site=None, costs=None,
+                 standard: Standard | None = None):
         """
         Args:
             site: gis.site.SiteMap. None 이면 지형만 고려한다.
+            standard: 노선 등급 기준. 생략하면 기본 등급
+            costs: 생략하면 등급의 단가
         """
         # get_elevations(coords) 를 가진 객체면 무엇이든 주입 가능
         self.dem = dem if dem is not None else SrtmDEM30()
         self.chain = chain
         self.site = site
-        self.costs = costs or load_costs()
+        self.standard = standard or load_standard()
+        self.costs = costs or self.standard.costs
         self.height_step = 2.0      # 종단 최적화의 높이 간격 (optimize_profile)
 
     def build(self, ip_coords, radii, vips=None) -> Route | None:
@@ -44,9 +52,9 @@ class RouteBuilder:
             vips: (진행도, 계획고) 목록. 진행도 0 과 1 은 시종점.
                 생략하면 사업비가 가장 적은 종단을 찾는다
         Returns:
-            곡선을 배치할 수 없는 IP 배열이면 None
+            곡선이나 종곡선을 배치할 수 없으면 None
         """
-        alignment = self.build_alignment(ip_coords, radii)
+        alignment = self.build_alignment(ip_coords, radii, self.standard)
         if alignment is None:
             return None
 
@@ -63,10 +71,11 @@ class RouteBuilder:
             crossings = self.site.crossings(tm_coords)
 
         if vips is None:
-            found = optimize_profile(stations, ground, samples, crossings, self.costs,
+            found = optimize_profile(stations, ground, samples, crossings, self.costs, self.standard,
                                      max_terminal_height=MAX_TERMINAL_HEIGHT,
                                      height_step=self.height_step)
-            vip_stations, vip_elevs = found or (ground_vip_stations(stations[-1]), None)
+            vip_stations, vip_elevs = found or (
+                ground_vip_stations(stations[-1], self.standard.vip_spacing), None)
             ends = (vip_elevs[0], vip_elevs[-1]) if found else (np.nan, np.nan)
         else:
             # 노선이 잠시 되돌아가는 곳에서도 진행도가 줄지 않게 한다
@@ -76,25 +85,38 @@ class RouteBuilder:
             ends = self._terminal_elevations(where, vip_elevs, ground)
         vip_stations, vip_elevs = create_profile(
             stations, ground, vip_stations, vip_elevs, end_elevations=ends,
-            terminal_grade=self.costs.station.max_grade)
-        design = np.interp(stations, vip_stations, vip_elevs).tolist()
+            max_grade=self.standard.max_grade, terminal_grade=self.costs.station.max_grade,
+            spacing=self.standard.vip_spacing, max_break=self.standard.max_break)
+        profile = self._vertical_curves(vip_stations, vip_elevs)
+        if profile is None:
+            return None
+        design = [profile.elevation_at(s) for s in stations]
         sections = build_sections(stations, design, ground, samples, self.costs)
 
-        alignment = Alignment(
-            name=alignment.name,
-            entities=alignment.entities,
+        alignment = replace(
+            alignment,
             # 지반 종단은 점이 많아 평가마다 만들지 않는다 (Route.alignment_with_ground)
-            profiles=(
-                Profile.from_pvis(list(zip(vip_stations.tolist(), vip_elevs.tolist())), name="FG", profile_type=ProfileType.FG),
-            ),
+            profiles=(profile,),
             structures=to_structures(stations, sections.kind),
         )
         return Route(
             alignment=alignment, stations=stations,
             tm_coords=tm_coords, wgs_coords=wgs_coords,
             ground_elevs=ground, design_elevs=design,
-            sections=sections, crossings=crossings,
+            sections=sections, crossings=crossings, standard=self.standard,
         )
+
+    def _vertical_curves(self, stations, elevations) -> Profile | None:
+        """VIP 에 종곡선을 넣은 계획 종단. 종곡선이 겹치면 None."""
+        grades = np.diff(elevations) / np.diff(stations)
+        lengths = [0.0, *(self.standard.vertical_length(b) for b in np.diff(grades)), 0.0]
+        rows = [(float(s), float(z), length or None)
+                for s, z, length in zip(stations, elevations, lengths)]
+        try:
+            return Profile.from_pvis(rows, name="FG", profile_type=ProfileType.FG)
+        except ValueError as e:
+            logger.debug("종곡선 배치 실패: %s", e)
+            return None
 
     def _terminal_elevations(self, where, elevations, ground) -> tuple[float, float]:
         """시종점 계획고 (진행도 0 과 1 의 VIP). 정하지 않았으면 nan."""
@@ -109,17 +131,35 @@ class RouteBuilder:
         return tuple(ends)
 
     @staticmethod
-    def build_alignment(ip_coords, radii) -> Alignment | None:
-        """평면선형만 생성. 곡선 배치가 불가능하면 None."""
+    def build_alignment(ip_coords, radii, standard: Standard) -> RailAlignment | None:
+        """완화곡선과 캔트를 갖춘 평면선형. 곡선 배치가 불가능하면 None."""
         coords, radii = drop_straight_ips(ip_coords, radii)
-        adjusted = adjust_radii(coords, radii)
+        adjusted, _ = fit_curves(coords, radii, standard)
         if adjusted is None:
             return None
         try:
-            return Alignment.from_pi_coords(coords, radii=[None, *adjusted, None])
+            plan = Alignment.from_pi_coords(
+                coords, radii=[None, *adjusted, None],
+                entry_lengths=[0.0, *(standard.spiral_length(r) for r in adjusted), 0.0])
         except AlignmentError as e:
             logger.debug("선형 생성 실패: %s", e)
             return None
+        return RailAlignment(
+            name=plan.name, entities=plan.entities, design_speed=standard.speed,
+            route_type=standard.name,
+            cant_curves=tuple(_cant_curve(c) for c in find_curves(plan, standard)))
+
+
+def _cant_curve(curve) -> CantCurve:
+    """완화곡선에서 체감하는 캔트. 바깥쪽 레일을 올린다."""
+    right_minus_left = curve.cant / 1000 * (1 if curve.direction == CurveDirection.LEFT else -1)
+    start, end = curve.bc_sta - curve.spiral, curve.ec_sta + curve.spiral
+    points = [(start, 0.0), (curve.bc_sta, right_minus_left),
+              (curve.ec_sta, right_minus_left), (end, 0.0)]
+    if not curve.spiral:
+        points = points[1:3]
+    return CantCurve(start_station=start, end_station=end, critical_stations=tuple(
+        CantCriticalStation(station=s, cant_value=v, is_full_cant=v != 0) for s, v in points))
 
 
 def drop_straight_ips(ip_coords, radii, tol: float = 1e-6):

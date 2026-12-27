@@ -4,15 +4,18 @@ class BVEExporter:
     @staticmethod
     def export_plan(filepath, route):
         with open(filepath, 'w', encoding='utf-8') as f:
-            for curve in route.curves:
-                f.write(f'{curve.bc_sta:.2f},.curve {curve.signed_radius};0;\n')
-                f.write(f'{curve.ec_sta:.2f},.curve 0;0;\n')
+            pieces = route.curve_pieces()
+            for i, curve in enumerate(pieces):
+                f.write(f'{curve.bc_sta:.2f},.curve {curve.signed_radius:.10g};{curve.cant:.0f};\n')
+                following = pieces[i + 1].bc_sta if i + 1 < len(pieces) else None
+                if following is None or following - curve.ec_sta > 0.01:
+                    f.write(f'{curve.ec_sta:.2f},.curve 0;0;\n')
 
     @staticmethod
     def export_profile(filepath, route):
         with open(filepath, 'w', encoding='utf-8') as f:
-            for s, p in route.grades:
-                f.write(f'{s},.pitch {p * 1000:.2f};\n')
+            for s, p in route.grade_pieces():
+                f.write(f'{s:.2f},.pitch {p * 1000:.2f};\n')
 
     @staticmethod
     def export(filepath, data):

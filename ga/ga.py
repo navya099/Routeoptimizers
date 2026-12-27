@@ -10,9 +10,10 @@ from core.costs import with_strict_penalties
 from core.evaluate import Evaluator, HARD_PENALTY
 from core.plan_creator import PlanCreator
 from core.route_builder import RouteBuilder, progress
+from core.standards import Standard, load_standard
 from ga.candidate import Candidate
 from ga.diversity import group
-from ga.genes import Genes, crossover, drop_sharp_ips, mutate_plan, mutate_profile
+from ga.genes import Genes, crossover, drop_sharp_ips, fit_plan, mutate_plan, mutate_profile
 from xref.utils.coordinate_utils import convert_coordinates
 
 MAX_CORRIDORS = 5
@@ -26,7 +27,8 @@ logger = logging.getLogger(__name__)
 class GeneticAlgorithm:
     def __init__(self, start, end, n_candidates=30, n_generations=20, chain=40,
                  elite_ratio=0.2, mutation_rate=0.3, dem=None, site=None,
-                 mutation_distance=500.0, mutation_height=40.0, tournament_size=3):
+                 mutation_distance=500.0, mutation_height=40.0, tournament_size=3,
+                 standard: Standard | None = None):
         self.start = start
         self.end = end
         self.n_candidates = n_candidates
@@ -37,8 +39,9 @@ class GeneticAlgorithm:
         self.mutation_height = mutation_height       # 계획고 최대 변화량 (m)
         self.tournament_size = tournament_size
 
-        self.builder = RouteBuilder(dem, chain, site)
-        self.evl = Evaluator()
+        self.standard = standard or load_standard()
+        self.builder = RouteBuilder(dem, chain, site, standard=self.standard)
+        self.evl = Evaluator(self.standard)
         self.ac = PlanCreator()
         self.population: list[Candidate] = []
 
@@ -47,8 +50,9 @@ class GeneticAlgorithm:
         self.population = [Candidate(g) for g in self._corridor_genes(round(self.n_candidates * CORRIDOR_SHARE))]
         while len(self.population) < self.n_candidates:
             ip, angles = self.ac.generate_ip_linestring(self.start, self.end)
-            self.population.append(Candidate(
-                Genes(tuple(ip.coords), tuple(self.ac.calculate_radius_list(angles)))))
+            self.population.append(Candidate(fit_plan(
+                Genes(tuple(ip.coords), tuple(self.ac.calculate_radius_list(angles))),
+                self.standard)))
 
     def _corridor_genes(self, count: int) -> list[Genes]:
         """회랑마다 IP 를 성기게/촘촘하게 둔 유전자. 회랑의 순위대로 섞어 count 개."""
@@ -57,11 +61,14 @@ class GeneticAlgorithm:
         ends = convert_coordinates([(p[1], p[0]) for p in (self.start, self.end)], 4326, 5186)
         finder = CorridorFinder(*ends, self.builder.dem, self.builder.site, self.builder.costs)
         paths = finder.find(min(MAX_CORRIDORS, count))
+        radius = max(CORRIDOR_RADIUS, 1.5 * self.standard.min_radius)
+        min_leg = max(700.0, 0.5 * self.standard.min_radius)
         out = []
         for tolerance in (0.015, 0.008, 0.03):
             for path in paths:
-                ips = simplify(path, tolerance * finder.distance)
-                genes = drop_sharp_ips(Genes(ips, (CORRIDOR_RADIUS,) * (len(ips) - 2)))
+                ips = simplify(path, tolerance * finder.distance, min_leg)
+                genes = fit_plan(drop_sharp_ips(Genes(ips, (radius,) * (len(ips) - 2))),
+                                 self.standard)
                 if genes not in out:
                     out.append(genes)
         return out[:count]
@@ -124,10 +131,11 @@ class GeneticAlgorithm:
         # 평면과 종단을 늘 함께 바꾸면 좋은 쪽까지 망가지므로 하나 또는 둘 다
         kind = random.choice(("plan", "profile", "both"))
         if kind != "profile":
-            genes = mutate_plan(genes, self.mutation_rate, self.mutation_distance)
+            genes = mutate_plan(genes, self.mutation_rate, self.mutation_distance,
+                                self.standard.min_radius)
         if kind != "plan":
             genes = mutate_profile(genes, self.mutation_height)
-        return drop_sharp_ips(genes)
+        return fit_plan(drop_sharp_ips(genes), self.standard)
 
     def evolve(self, seed: int | None = None):
         if seed is not None:

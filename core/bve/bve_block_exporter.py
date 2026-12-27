@@ -26,7 +26,7 @@ class BVEBlcokExporter:
                 start = seg.bc_sta
                 end = seg.ec_sta
                 r = seg.signed_radius
-                c = 0.0
+                c = seg.cant
 
                 if start <= sta <= end:
                     radius = r

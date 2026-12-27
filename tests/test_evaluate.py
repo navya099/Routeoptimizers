@@ -47,12 +47,12 @@ def evaluate(*args, **kwargs):
 
 @pytest.mark.parametrize("route", [
     None,                        # 곡선 배치 불가
-    make_route(radius=500.0),
+    make_route(radius=300.0),
     make_route(grade=0.04),
     make_route(grade=-0.04),
 ])
 def test_hard_penalty(route):
-    r = Evaluator(min_radius=600, max_grade=0.035).evaluate(route)
+    r = Evaluator().evaluate(route)
     assert r.fitness == HARD_PENALTY
     assert r.cost is None
     assert not r.constraints_ok

@@ -9,6 +9,7 @@
     <style>
         #map { height: 600px; width: 100%; }
         #computeBtn { font-size:16px; padding:10px; background-color:#4CAF50; color:white; border:none; border-radius:4px; cursor:pointer; margin-top:10px;}
+        #lineClass { font-size:16px; padding:9px; margin-right:8px; }
         #reportBtn { font-size:16px; padding:10px; margin-left:8px; cursor:pointer; }
         #summary { border-collapse:collapse; margin:12px 0; }
         #summary th, #summary td { padding:6px 12px; border-bottom:1px solid #ddd; text-align:right; }
@@ -21,6 +22,8 @@
 <body>
     <h2>최적 노선 시각화</h2>
     <div id="map"></div>
+    <label for="lineClass">노선 등급</label>
+    <select id="lineClass"></select>
     <button id="computeBtn">계산 실행</button>
     <button id="reportBtn" hidden>대안 비교 보고서 열기</button>
     <table id="summary" hidden>
@@ -163,6 +166,15 @@ function showProfileByIndex(idx){
     showProfile(a.fls, a.grounds);
 }
 
+// 노선 등급 목록. 대안은 모두 고른 등급의 기준으로 만든다
+fetch('/api/classes').then(r => r.json()).then(data => {
+    const select = document.getElementById('lineClass');
+    data.classes.forEach(c => {
+        const text = `${c.name} ${c.speed}km/h (R≥${c.min_radius.toLocaleString()}m, ${c.max_grade}‰)`;
+        select.add(new Option(text, c.name, false, c.name === data.default));
+    });
+}).catch(err => console.error('노선 등급을 불러오지 못했습니다', err));
+
 // 대안 요약표. 행을 누르면 지도에서 그 노선을 연다
 let reportHtml = null;
 function showSummary(routes){
@@ -212,7 +224,7 @@ document.getElementById('computeBtn').addEventListener('click', async function()
         const response = await fetch('/api/compute', {
             method:'POST',
             headers:{'Content-Type':'application/json'},
-            body: JSON.stringify({ start, end })
+            body: JSON.stringify({ start, end, line_class: document.getElementById('lineClass').value })
         });
         const data = await response.json();
         if(!response.ok) throw new Error(data.message || data.error);

@@ -14,9 +14,11 @@ import numpy as np
 from shapely import LineString
 
 from core.linestringprocessor import LineStringProcessor
-from core.route_builder import progress
+from core.curveadjuster import fit_curves, smallest_radius, turns
+from core.route_builder import drop_straight_ips, progress
+from core.standards import Standard
 
-MIN_RADIUS, MAX_RADIUS = 600.0, 20000.0
+MAX_RADIUS = 20000.0
 VIPS_PER_CHANGE = 15         # 긴 노선은 VIP 이 개수마다 한 번씩 더 변이
 
 
@@ -58,7 +60,26 @@ def drop_sharp_ips(genes: Genes) -> Genes:
     return Genes(ips, tuple(radius_of[ip] for ip in ips[1:-1]), genes.vips)
 
 
-def mutate_plan(genes: Genes, rate: float, distance: float) -> Genes:
+def fit_plan(genes: Genes, standard: Standard) -> Genes:
+    """
+    등급 기준의 곡선이 모두 들어갈 때까지 IP 를 빼고 반경을 조정한다.
+
+    조금만 꺾여서, 곡선 최소 길이를 지키려면 MAX_RADIUS 를 넘겨야 하는 IP 도 뺀다.
+    """
+    ips, radii = genes.ips, genes.radii
+    while True:
+        coords, radii = drop_straight_ips(ips, radii)
+        flat = next((i for i, turn in enumerate(turns(coords))
+                     if smallest_radius(turn, standard) > MAX_RADIUS), None)
+        fitted, blocking = ((None, flat) if flat is not None
+                            else fit_curves(coords, radii, standard))
+        if fitted is not None or blocking is None:
+            return Genes(tuple(coords), tuple(fitted or radii), genes.vips)
+        ips = (*coords[:blocking + 1], *coords[blocking + 2:])
+        radii = [*radii[:blocking], *radii[blocking + 1:]]
+
+
+def mutate_plan(genes: Genes, rate: float, distance: float, min_radius: float) -> Genes:
     """IP 이동과 반경 변경. IP 를 옮기면 종단은 물려받지 않고 새로 최적화한다."""
     ips, radii, moved = list(genes.ips), list(genes.radii), False
     for i in range(1, len(ips) - 1):
@@ -68,14 +89,14 @@ def mutate_plan(genes: Genes, rate: float, distance: float) -> Genes:
             ips[i] = (x + random.uniform(-distance, distance),
                       y + random.uniform(-distance, distance))
         if random.random() < rate:
-            radii[i - 1] = mutate_radius(radii[i - 1])
+            radii[i - 1] = mutate_radius(radii[i - 1], min_radius)
 
     return Genes(tuple(ips), tuple(radii), None if moved else genes.vips)
 
 
-def mutate_radius(radius: float) -> float:
+def mutate_radius(radius: float, min_radius: float) -> float:
     r = radius * math.exp(random.uniform(-0.7, 0.7))
-    return min(max(round(r, -2), MIN_RADIUS), MAX_RADIUS)
+    return min(max(round(r, -2), min_radius), MAX_RADIUS)
 
 
 def mutate_profile(genes: Genes, height: float) -> Genes:

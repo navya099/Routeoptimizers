@@ -154,11 +154,19 @@ class CorridorFinder:
         return path[::-1]
 
 
+SNAP = 10.0
+
+
 def study_area(*points) -> tuple[float, float, float, float]:
-    """시점, 지정 정거장, 종점을 잇는 후보 노선이 벗어날 수 있는 폭만큼 여유를 둔 범위 (TM)."""
+    """시점, 지정 정거장, 종점을 잇는 후보 노선이 벗어날 수 있는 폭만큼 여유를 둔 범위 (TM).
+
+    현장 지도의 격자(10m)가 범위에 따라 어긋나 같은 자리의 판정이 달라지지 않게 10m 배수로 넓힌다.
+    """
     pts = np.array(points, dtype=float)
     margin = max(3000.0, 0.35 * math.dist(points[0], points[-1]))
-    return (*(pts.min(axis=0) - margin), *(pts.max(axis=0) + margin))
+    low = np.floor((pts.min(axis=0) - margin) / SNAP) * SNAP
+    high = np.ceil((pts.max(axis=0) + margin) / SNAP) * SNAP
+    return (*low, *high)
 
 
 def separation(distance: float) -> float:

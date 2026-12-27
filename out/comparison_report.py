@@ -6,6 +6,7 @@ import math
 from pathlib import Path
 
 from out.excel_report import comparison_table
+from gis.station_check import GOOD, form_text
 from out.out_ga import COMPLIANT
 
 logger = logging.getLogger(__name__)
@@ -19,18 +20,19 @@ _STYLE = (Path(__file__).parent / "comparison_report.css").read_text(encoding="u
 _SCRIPT = (Path(__file__).parent / "comparison_report.js").read_text(encoding="utf-8")
 
 
-def export_comparison_report(entries, start, end, path: Path, vias=()) -> None:
+def export_comparison_report(entries, start, end, path: Path, vias=(), sites=()) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(render_comparison_report(entries, start, end, vias), encoding="utf-8")
+    path.write_text(render_comparison_report(entries, start, end, vias, sites), encoding="utf-8")
     logger.info("대안 비교 보고서: %s", path)
 
 
-def render_comparison_report(entries, start, end, vias=()) -> str:
+def render_comparison_report(entries, start, end, vias=(), sites=()) -> str:
     """
     Args:
         entries: format_top10 출력. 조건을 지키는 안이 먼저
         start, end: (위도, 경도)
         vias: 지정 정거장의 (위도, 경도)
+        sites: 정거장 부지 점검 (gis.station_check). 없으면 그 절을 뺀다
     """
     point = "{0[0]:.5f}, {0[1]:.5f}".format
     through = "".join(f" · 지정 {k} {point(v)}" for k, v in enumerate(vias, start=1))
@@ -44,6 +46,7 @@ def render_comparison_report(entries, start, end, vias=()) -> str:
 {_standard(entries[0]["등급"])}
 {_conclusion(entries)}
 <h2>대안 비교</h2>{_table(entries)}
+{_sites(sites)}
 <h2>사업비 구성</h2>{_cost_chart(entries)}
 <h2>대안별 평면과 종단</h2>{"".join(_card(e, entries) for e in entries)}
 <h2>협의·보완이 필요한 구간</h2>{_violations(entries)}
@@ -242,6 +245,23 @@ def _structures(entry):
             run = None
         if run is None and kind in css:
             run = (kind, sta)
+
+
+def _sites(sites) -> str:
+    if not sites:
+        return ""
+    rows = "".join(
+        f'<tr><td>{s["name"]}</td>'
+        f'<td><span class="status {"ok" if s["verdict"] == GOOD else "warn"}">'
+        f'{"✓" if s["verdict"] == GOOD else "⚠"} {s["verdict"]}</span></td>'
+        f'<td>{html.escape(". ".join(s["notes"])) or "-"}</td>'
+        + "".join(f'<td class="num">{form_text(f)}</td>' for f in s["forms"]) + "</tr>"
+        for s in sites)
+    return ('<h2>정거장 부지 점검</h2><div class="scroll"><table class="list"><thead><tr><th>정거장</th>'
+            '<th>판정</th><th>내용</th><th colspan="3">형식별 공사비 + 건물 보상비</th></tr></thead>'
+            f'<tbody>{rows}</tbody></table></div><p class="sub">노선 방향을 정하기 전에 승강장을 12가지 방향으로 '
+            '놓아 본 결과다. 하천·호수, 보호구역, 건물, 기존 지하시설만 보며 공원, 도로, 용도지역은 보지 않는다. '
+            '금액은 가장 유리한 방향의 값이고 시종점 추가 비용은 뺐다.</p>')
 
 
 def _violations(entries) -> str:

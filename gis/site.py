@@ -79,8 +79,13 @@ class SiteMap:
     @classmethod
     def around(cls, pbf, start, end, dem, vias=()) -> "SiteMap":
         """시종점과 지정 정거장 (위도, 경도) 주변. 후보 노선이 벗어날 수 있는 폭만큼 여유를 둔다."""
-        west, south, east, north = study_area(
-            *convert_coordinates([(p[1], p[0]) for p in (start, *vias, end)], 4326, 5186))
+        return cls.within(pbf, study_area(
+            *convert_coordinates([(p[1], p[0]) for p in (start, *vias, end)], 4326, 5186)), dem)
+
+    @classmethod
+    def within(cls, pbf, bounds, dem) -> "SiteMap":
+        """bounds: 분석 범위 (min_x, min_y, max_x, max_y), EPSG:5186."""
+        west, south, east, north = bounds
         corners = np.array(convert_coordinates(
             [(west, south), (west, north), (east, south), (east, north)], 5186, 4326))
         layers = osm.load_layers(pbf, (*corners.min(axis=0), *corners.max(axis=0)))

@@ -16,6 +16,10 @@
         #summary th:nth-child(-n+2), #summary td:nth-child(-n+2) { text-align:left; }
         #summary tbody tr { cursor:pointer; }
         #summary tbody tr:hover { background:#f3f3f3; }
+        #sites { border-collapse:collapse; margin:8px 0; }
+        #sites caption { text-align:left; padding:4px 0; }
+        #sites th, #sites td { padding:6px 12px; border-bottom:1px solid #ddd; text-align:left; }
+        #sites th, #sites td:not(:nth-child(6)) { white-space:nowrap; }
         input[type=number] { width:5em; }
         .via-icon { background:#fff; border:3px solid #000; border-radius:50%; text-align:center; font-weight:bold; line-height:20px; }
         #profile_canvas { width:100%; height:300px; }
@@ -31,8 +35,14 @@
     <label>정거장 수(시종점 포함) <input id="stationCount" type="number" min="2" max="100" step="1"></label>
     <label>승강장 길이(m) <input id="platformLength" type="number" min="50" max="600" step="any"></label>
     <label>최급기울기(‰) <input id="maxGrade" type="number" min="5" max="35" step="any"></label>
+    <button id="checkBtn">부지 점검</button>
     <button id="computeBtn">계산 실행</button>
     <button id="reportBtn" hidden>대안 비교 보고서 열기</button>
+    <table id="sites" hidden>
+        <caption>정거장 부지 점검 (노선 방향을 정하기 전, 가장 유리한 방향 기준)</caption>
+        <thead><tr><th>정거장</th><th>판정</th><th>지상</th><th>고가</th><th>지하</th><th>내용</th><th>더 나은 자리</th></tr></thead>
+        <tbody></tbody>
+    </table>
     <table id="summary" hidden>
         <thead><tr><th>대안</th><th>판정</th><th>총사업비</th><th>연장</th><th>터널</th><th>교량</th><th>협의·보완 구간</th></tr></thead>
         <tbody></tbody>
@@ -75,11 +85,14 @@ function addVia(latlng){
     vias.push(via);
     numberVias();
     via.marker.addTo(map);
+    via.marker.on('dragend', clearSites);
+    clearSites();
     const box = document.createElement('div');
     const button = document.createElement('button');
     button.textContent = '이 정거장 지우기';
     button.addEventListener('click', () => {
         map.removeLayer(via.marker);
+        clearSites();
         // 지정한 만큼만 두던 중이면 정거장 수도 함께 줄인다
         const input = document.getElementById('stationCount');
         if(Number(input.value) === vias.length + 2)
@@ -107,7 +120,7 @@ map.on('click', function(e){
             zIndexOffset: 1000
         }).addTo(map);  // <= 여기 필수
         startMarker.bindPopup('시작점<br>' + start.toString());
-        startMarker.on('dragend', function(ev){ start = [ev.target.getLatLng().lat, ev.target.getLatLng().lng]; });
+        startMarker.on('dragend', function(ev){ start = [ev.target.getLatLng().lat, ev.target.getLatLng().lng]; clearSites(); });
     } else if (!end) {
         end = [e.latlng.lat, e.latlng.lng];
         endMarker = L.marker(end, {
@@ -120,7 +133,7 @@ map.on('click', function(e){
                 zIndexOffset:1000
         }).addTo(map);  // <= 여기 필수
         endMarker.bindPopup('끝점<br>' + end.toString());
-        endMarker.on('dragend', function(ev){ end = [ev.target.getLatLng().lat, ev.target.getLatLng().lng]; });
+        endMarker.on('dragend', function(ev){ end = [ev.target.getLatLng().lat, ev.target.getLatLng().lng]; clearSites(); });
     } else {
         addVia(e.latlng);
     }
@@ -256,17 +269,87 @@ document.getElementById('reportBtn').addEventListener('click', () => {
     setTimeout(() => URL.revokeObjectURL(url), 60000);
 });
 
-// 계산 실행 버튼 클릭
-document.getElementById('computeBtn').addEventListener('click', async function(){
+// 화면의 입력을 요청 본문으로. 잘못되었으면 null
+function readRequest(){
     if(!start || !end){
         alert('시작점과 끝점을 모두 지정하세요!');
-        return;
+        return null;
     }
-
     // 비워 두면 등급의 기본값
     const inputs = Object.entries(OPTION_INPUTS).map(([key, id]) => [key, document.getElementById(id)]);
-    if(!inputs.every(([, input]) => input.reportValidity())) return;
-    const options = Object.fromEntries(inputs.map(([key, input]) => [key, input.value]));
+    if(!inputs.every(([, input]) => input.reportValidity())) return null;
+    return { start, end, vias: vias.map(v => [v.marker.getLatLng().lat, v.marker.getLatLng().lng]),
+        line_class: document.getElementById('lineClass').value,
+        ...Object.fromEntries(inputs.map(([key, input]) => [key, input.value])) };
+}
+
+async function post(url, body){
+    const response = await fetch(url, {
+        method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) });
+    const data = await response.json();
+    if(!response.ok) throw Object.assign(new Error(data.message || data.error), {code: data.error});
+    return data;
+}
+
+function busy(button, text){
+    const buttons = ['checkBtn', 'computeBtn'].map(id => document.getElementById(id));
+    const label = button.textContent;
+    buttons.forEach(b => { b.disabled = true; });
+    button.textContent = text;
+    return () => { buttons.forEach(b => { b.disabled = false; }); button.textContent = label; };
+}
+
+// 정거장 부지 점검
+function clearSites(){ document.getElementById('sites').hidden = true; }
+
+function moveStation(index, spot){
+    const at = [spot.lat, spot.lon];
+    if(index === 0){ start = at; startMarker.setLatLng(at); }
+    else if(index === vias.length + 1){ end = at; endMarker.setLatLng(at); }
+    else vias[index - 1].marker.setLatLng(at);
+}
+
+function showSites(sites){
+    const table = document.getElementById('sites');
+    const body = table.querySelector('tbody');
+    body.replaceChildren();
+    const icon = {'적합':'✓ ', '주의':'⚠ ', '부적합':'✕ '};
+    sites.forEach((s, index) => {
+        const row = body.insertRow();
+        [s.name, icon[s.verdict] + s.verdict,
+         ...s.forms.map(f => f.free ? `약 ${Math.round(f.cost / 100).toLocaleString()}억` : '불가'),
+         s.notes.join('. ') || '-'].forEach(text => { row.insertCell().textContent = text; });
+        const cell = row.insertCell();
+        if(!s.better){ cell.textContent = s.verdict === '적합' ? '-' : '500 m 안에 없음'; return; }
+        const button = document.createElement('button');
+        button.textContent = `${s.better.distance} m 옮기기 (${s.better.verdict})`;
+        button.addEventListener('click', () => {
+            moveStation(index, s.better);
+            document.getElementById('checkBtn').click();
+        });
+        cell.append(button);
+    });
+    table.hidden = false;
+}
+
+document.getElementById('checkBtn').addEventListener('click', async function(){
+    const request = readRequest();
+    if(!request) return;
+    clearSites();
+    const done = busy(this, '점검 중...');
+    try {
+        showSites((await post('/api/check-stations', request)).sites);
+    } catch(err) {
+        alert('점검 실패: ' + err.message);
+    } finally {
+        done();
+    }
+});
+
+// 계산 실행 버튼 클릭
+document.getElementById('computeBtn').addEventListener('click', async function(){
+    const request = readRequest();
+    if(!request) return;
 
     // 기존 Polyline 제거
     polylines.forEach(line => map.removeLayer(line));
@@ -278,19 +361,20 @@ document.getElementById('computeBtn').addEventListener('click', async function()
     if(profileChart){ profileChart.destroy(); profileChart = null; }
 
     // 서버 요청
-    const btn = this;
-    btn.disabled = true;
-    btn.textContent = '계산 중...';
+    const done = busy(this, '계산 중...');
     let routes;
     try {
-        const response = await fetch('/api/compute', {
-            method:'POST',
-            headers:{'Content-Type':'application/json'},
-            body: JSON.stringify({ start, end, vias: vias.map(v => [v.marker.getLatLng().lat, v.marker.getLatLng().lng]),
-                line_class: document.getElementById('lineClass').value, ...options })
-        });
-        const data = await response.json();
-        if(!response.ok) throw new Error(data.message || data.error);
+        // 먼저 부지를 점검해, 정거장을 둘 수 없는 자리가 있으면 물어본다
+        try {
+            const { sites } = await post('/api/check-stations', request);
+            showSites(sites);
+            const bad = sites.filter(s => s.verdict === '부적합').map(s => s.name);
+            if(bad.length && !confirm(`${bad.join(', ')}: 정거장을 두기 어려운 자리입니다. 그대로 계산할까요?`)) return;
+        } catch(err) {
+            // OSM 자료 없이도 지형만으로 계산할 수 있다
+            if(err.code !== 'osm_unavailable') throw err;
+        }
+        const data = await post('/api/compute', request);
         routes = data.result;
         reportHtml = data.report;
         if(!routes.length) throw new Error('조건에 맞는 노선을 찾지 못했습니다');
@@ -298,8 +382,7 @@ document.getElementById('computeBtn').addEventListener('click', async function()
         alert('계산 실패: ' + err.message);
         return;
     } finally {
-        btn.disabled = false;
-        btn.textContent = '계산 실행';
+        done();
     }
 
     const colors = ['red','blue','green','orange','purple','darkred','cadetblue'];

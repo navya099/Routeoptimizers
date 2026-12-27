@@ -1,6 +1,6 @@
 import pandas as pd
 
-def export_excel_report(top10, save_file):
+def export_excel_report(top10, save_file, sites=()):
     # 엑셀로 저장할 때 필요한 키만 선택
     excel_keys = [
         "ID",
@@ -44,6 +44,8 @@ def export_excel_report(top10, save_file):
             {"ID": e["ID"], **e["사업비내역"], "총사업비": e["공사비"]} for e in top10
         ]).to_excel(writer, sheet_name="사업비(백만원)", index=False)
         _stop_sheet(top10).to_excel(writer, sheet_name="정거장", index=False)
+        if sites:
+            _site_sheet(sites).to_excel(writer, sheet_name="부지점검", index=False)
         if analyzed:
             _crossing_sheet(analyzed).to_excel(writer, sheet_name="횡단", index=False)
             _encroachment_sheet(analyzed).to_excel(writer, sheet_name="통과구간", index=False)
@@ -103,6 +105,13 @@ def _stop_sheet(entries) -> pd.DataFrame:
             for e in entries for s in e["정거장목록"]]
     return pd.DataFrame(rows, columns=["ID", *columns]).rename(columns=columns).round(
         {"측점": 1, "계획고-지반고": 1, "위도": 6, "경도": 6})
+
+
+def _site_sheet(sites) -> pd.DataFrame:
+    return pd.DataFrame([{
+        "정거장": s["name"], "판정": s["verdict"], "내용": ", ".join(s["notes"]) or "-",
+        **{f'{f["kind"]} (억원)': round(f["cost"] / 100) if f["free"] else "불가" for f in s["forms"]},
+        "위도": round(s["lat"], 6), "경도": round(s["lon"], 6)} for s in sites])
 
 
 def _crossing_sheet(entries) -> pd.DataFrame:

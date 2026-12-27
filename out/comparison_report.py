@@ -251,13 +251,13 @@ def _sites(sites) -> str:
     if not sites:
         return ""
     rows = "".join(
-        f'<tr><td>{s["name"]}</td>'
+        f'<tr><td class="num">{s["name"]}</td>'
         f'<td><span class="status {"ok" if s["verdict"] == GOOD else "warn"}">'
         f'{"✓" if s["verdict"] == GOOD else "⚠"} {s["verdict"]}</span></td>'
         f'<td>{html.escape(". ".join(s["notes"])) or "-"}</td>'
         + "".join(f'<td class="num">{form_text(f)}</td>' for f in s["forms"]) + "</tr>"
         for s in sites)
-    return ('<h2>정거장 부지 점검</h2><div class="scroll"><table class="list"><thead><tr><th>정거장</th>'
+    return ('<h2>정거장 부지 점검</h2><div class="scroll"><table class="list"><thead><tr><th class="num">정거장</th>'
             '<th>판정</th><th>내용</th><th colspan="3">형식별 공사비 + 건물 보상비</th></tr></thead>'
             f'<tbody>{rows}</tbody></table></div><p class="sub">노선 방향을 정하기 전에 승강장을 12가지 방향으로 '
             '놓아 본 결과다. 하천·호수, 보호구역, 건물, 기존 지하시설만 보며 공원, 도로, 용도지역은 보지 않는다. '

@@ -16,6 +16,8 @@
         #summary th:nth-child(-n+2), #summary td:nth-child(-n+2) { text-align:left; }
         #summary tbody tr { cursor:pointer; }
         #summary tbody tr:hover { background:#f3f3f3; }
+        #kinds label { margin-right:14px; white-space:nowrap; }
+        #sites button[aria-pressed=true] { font-weight:bold; outline:2px solid #1a6fd4; }
         #sites { border-collapse:collapse; margin:8px 0; }
         #sites caption { text-align:left; padding:4px 0; }
         #sites th, #sites td { padding:6px 12px; border-bottom:1px solid #ddd; text-align:left; }
@@ -35,11 +37,12 @@
     <label>정거장 수(시종점 포함) <input id="stationCount" type="number" min="2" max="100" step="1"></label>
     <label>승강장 길이(m) <input id="platformLength" type="number" min="50" max="600" step="any"></label>
     <label>최급기울기(‰) <input id="maxGrade" type="number" min="5" max="35" step="any"></label>
+    <p id="kinds" hidden></p>
     <button id="checkBtn">부지 점검</button>
     <button id="computeBtn">계산 실행</button>
     <button id="reportBtn" hidden>대안 비교 보고서 열기</button>
     <table id="sites" hidden>
-        <caption>정거장 부지 점검 (노선 방향을 정하기 전, 가장 유리한 방향 기준)</caption>
+        <caption>정거장 부지 점검 (노선 방향을 정하기 전, 가장 유리한 방향 기준). 비용을 누르면 그 형식으로 정합니다</caption>
         <thead><tr><th>정거장</th><th>판정</th><th>지상</th><th>고가</th><th>지하</th><th>내용</th><th>더 나은 자리</th></tr></thead>
         <tbody></tbody>
     </table>
@@ -68,10 +71,34 @@ let alignmentData = []; // 전역 저장
 
 // 지정 정거장. 지나는 순서대로
 let vias = [];      // [{marker}]
+let endKinds = ['', ''];       // 시점과 종점에 고른 형식. 빈 값은 자동
 let defaultStations = 2;    // 고른 등급의 기본 정거장 수
 function numberVias(){
     vias.forEach((v, k) => v.marker.setIcon(L.divIcon({
         className:'via-icon', html:String(k + 1), iconSize:[26, 26], iconAnchor:[13, 13]})));
+}
+// 형식을 고를 수 있는 정거장: 시점, 지정 정거장, 종점
+const KINDS = ['지상', '고가', '지하'];
+function stationKinds(){ return [endKinds[0], ...vias.map(v => v.kind), endKinds[1]]; }
+function setKind(index, kind){
+    if(index === 0) endKinds[0] = kind;
+    else if(index === vias.length + 1) endKinds[1] = kind;
+    else vias[index - 1].kind = kind;
+    showKinds();
+}
+function showKinds(){
+    const box = document.getElementById('kinds');
+    box.hidden = !(start && end);
+    box.replaceChildren('정거장 형식 ');
+    stationKinds().forEach((kind, index, all) => {
+        const label = document.createElement('label');
+        label.append((index === 0 ? '시점' : index === all.length - 1 ? '종점' : `지정 ${index}`) + ' ');
+        const select = document.createElement('select');
+        ['', ...KINDS].forEach(k => select.add(new Option(k || '자동', k, false, k === kind)));
+        select.addEventListener('change', () => { setKind(index, select.value); clearSites(); });
+        label.append(select);
+        box.append(label);
+    });
 }
 // 정거장 수는 시종점과 지정 정거장을 합한 것보다 적을 수 없다
 function raiseStationCount(){
@@ -81,9 +108,10 @@ function raiseStationCount(){
     if(input.value !== '' && Number(input.value) < least) input.value = least;
 }
 function addVia(latlng){
-    const via = { marker: L.marker(latlng, {draggable:true, zIndexOffset:1000}) };
+    const via = { kind:'', marker: L.marker(latlng, {draggable:true, zIndexOffset:1000}) };
     vias.push(via);
     numberVias();
+    showKinds();
     via.marker.addTo(map);
     via.marker.on('dragend', clearSites);
     clearSites();
@@ -99,6 +127,7 @@ function addVia(latlng){
             input.value = Math.max(defaultStations, vias.length + 1);
         vias = vias.filter(v => v !== via);
         numberVias();
+        showKinds();
         raiseStationCount();
     });
     box.append(button);
@@ -134,6 +163,7 @@ map.on('click', function(e){
         }).addTo(map);  // <= 여기 필수
         endMarker.bindPopup('끝점<br>' + end.toString());
         endMarker.on('dragend', function(ev){ end = [ev.target.getLatLng().lat, ev.target.getLatLng().lng]; clearSites(); });
+        showKinds();
     } else {
         addVia(e.latlng);
     }
@@ -201,7 +231,7 @@ function showStops(stops){
     stops.forEach(s => {
         L.circleMarker([s.lat, s.lon], {
             bubblingMouseEvents:false, radius:10, color:'black', weight:3, fillColor:'white', fillOpacity:1
-        }).bindPopup(`정거장 ${s.name} (${s.kind}${s.fixed ? ', 위치 지정' : ''})<br>
+        }).bindPopup(`정거장 ${s.name} (${s.kind}${s.fixed ? ', 위치 지정' : ''}${s.wanted ? ', 형식 지정' : ''})<br>
             STA ${s.station.toFixed(0)} m<br>
             계획고-지반고 ${s.height.toFixed(1)} m<br>
             ${s.radius == null ? '' : `곡선 승강장 R ${s.radius.toFixed(0)} m<br>`}
@@ -279,6 +309,7 @@ function readRequest(){
     const inputs = Object.entries(OPTION_INPUTS).map(([key, id]) => [key, document.getElementById(id)]);
     if(!inputs.every(([, input]) => input.reportValidity())) return null;
     return { start, end, vias: vias.map(v => [v.marker.getLatLng().lat, v.marker.getLatLng().lng]),
+        station_kinds: stationKinds().map(k => k || null),
         line_class: document.getElementById('lineClass').value,
         ...Object.fromEntries(inputs.map(([key, input]) => [key, input.value])) };
 }
@@ -316,9 +347,22 @@ function showSites(sites){
     const icon = {'적합':'✓ ', '주의':'⚠ ', '부적합':'✕ '};
     sites.forEach((s, index) => {
         const row = body.insertRow();
-        [s.name, icon[s.verdict] + s.verdict,
-         ...s.forms.map(f => f.free ? `약 ${Math.round(f.cost / 100).toLocaleString()}억` : '불가'),
-         s.notes.join('. ') || '-'].forEach(text => { row.insertCell().textContent = text; });
+        [s.name, icon[s.verdict] + s.verdict].forEach(text => { row.insertCell().textContent = text; });
+        // 비용을 누르면 그 형식으로 정하고, 다시 누르면 자동으로 되돌린다
+        s.forms.forEach(f => {
+            const chosen = s.wanted === f.kind;
+            const button = document.createElement('button');
+            button.textContent = f.free ? `약 ${Math.round(f.cost / 100).toLocaleString()}억` : '불가';
+            button.disabled = !f.free && !chosen;
+            button.setAttribute('aria-pressed', chosen);
+            button.title = chosen ? '자동으로 되돌리기' : `${s.name} 정거장을 ${f.kind} 형식으로 정하기`;
+            button.addEventListener('click', () => {
+                setKind(index, chosen ? '' : f.kind);
+                document.getElementById('checkBtn').click();
+            });
+            row.insertCell().append(button);
+        });
+        row.insertCell().textContent = s.notes.join('. ') || '-';
         const cell = row.insertCell();
         if(!s.better){ cell.textContent = s.verdict === '적합' ? '-' : '500 m 안에 없음'; return; }
         const button = document.createElement('button');

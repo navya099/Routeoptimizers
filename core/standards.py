@@ -17,6 +17,7 @@ CANT_STEP = 10.0          # 설정캔트의 단위 (mm)
 MIN_VERTICAL_LENGTH = 20.0      # 종곡선 최소 길이 (m). 제11조 4항
 MIXED_GRADE = 0.025       # 여객화물혼용선의 최급기울기. 제10조 1항
 LEGAL_GRADE = 0.035       # 여객전용선과 전기동차전용선의 최급기울기
+STATION_KINDS = ("지상", "고가", "지하")
 MIN_GRADE_LEVELS = 3      # 종단 탐색에서 최급기울기를 나눌 최소 단계 수
 
 
@@ -115,6 +116,8 @@ class Standard:
         if extra < 0:
             raise OptionError(f"정거장 수는 시종점과 지정한 정거장을 합한 "
                               f"{len(legs) + 1}개 이상이어야 합니다")
+        if len(self.costs.station.kinds) not in (0, len(legs) + 1):
+            raise OptionError(f"정거장 형식은 시점, 지정한 정거장, 종점 순으로 {len(legs) + 1}개여야 합니다")
         if self.costs.station.count == 2:
             return self
         between = min(leg / (n + 1) for leg, n in zip(legs, spread(legs, extra)))
@@ -146,7 +149,7 @@ def class_names() -> list[str]:
 
 def load_standard(name: str | None = None, station_count: int | None = None,
                   platform_length: float | None = None,
-                  max_grade: float | None = None) -> Standard:
+                  max_grade: float | None = None, kinds=None) -> Standard:
     """
     등급의 기준과 단가. 생략한 값은 등급의 기본값.
 
@@ -155,11 +158,13 @@ def load_standard(name: str | None = None, station_count: int | None = None,
         station_count: 시종점을 포함한 정거장 수
         platform_length: 승강장 길이 (m)
         max_grade: 최급기울기 (소수 비율)
+        kinds: 시점, 지정 정거장, 종점의 형식 (지상/고가/지하). None 인 곳은 자동
     Raises:
         OptionError: 등급이 없거나 값이 허용 범위를 벗어날 때
     """
     base = _load(name or DEFAULT_CLASS, settings.costs_file())
-    if (station_count, platform_length, max_grade) == (None, None, None):
+    kinds = tuple(k or None for k in kinds or ())
+    if (station_count, platform_length, max_grade) == (None, None, None) and not any(kinds):
         return base
     costs = copy.deepcopy(base.costs)
     spacing = base.vip_spacing
@@ -169,6 +174,10 @@ def load_standard(name: str | None = None, station_count: int | None = None,
         length = float(_within("승강장 길이", platform_length, 50, 600, "m"))
         spacing += max(0.0, length - costs.station.platform_length)
         costs.station.platform_length = length
+    if any(kinds):
+        if not set(kinds) <= {None, *STATION_KINDS}:
+            raise OptionError(f"정거장 형식은 {', '.join(STATION_KINDS)} 중 하나여야 합니다")
+        costs.station.kinds = kinds
     if max_grade is not None:
         _within("최급기울기", round(max_grade * 1000, 6), 5, LEGAL_GRADE * 1000, "‰")
     return replace(base, costs=costs, vip_spacing=spacing,

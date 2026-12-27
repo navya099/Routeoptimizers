@@ -9,20 +9,25 @@ VIP 간격과 계획고 간격을 등급 기준(vip_spacing, level_step)으로 �
 """
 import numpy as np
 
-from core.profilecreator import MIN_COVER, level_blocks
+from core.profilecreator import level_blocks
 from core.sections import (
     BRIDGE, EARTH, TUNNEL, Sections,
     classify, is_box, river_excess, section_costs, section_shortfalls, shortfall_prices,
 )
 from core.standards import Standard
-from core.stops import curve_dislike, platform_radius, station_costs, stop_windows
+from core.stops import (
+    chosen_stops, curve_dislike, kind_shortfall, platform_radius, station_costs, stop_windows,
+    terminal_grounds, terminal_heights, terminal_kinds,
+)
 
 HEIGHT_RANGE = (-90.0, 60.0)  # 비용을 미리 계산해 두는 (계획고 - 지반고)
+WRONG_KIND = 1e7              # 고른 정거장 형식이 되지 않는 높이를 피하게 하는 벌점
+KIND_MARGIN = 0.5             # 형식별 높이 범위에 두는 여유 (m). 측점과 종곡선 오차
 CLIMB_PRICE = 5.0             # 비용이 같으면 오르내림이 적은 종단을 고르게 한다 (백만원/m)
 
 
 def optimize_profile(stations, ground, site, crossings, costs, standard: Standard,
-                     max_terminal_height=15.0, height_step=2.0, curves=(), fixed=()) -> tuple[np.ndarray, np.ndarray] | None:
+                     height_step=2.0, curves=(), fixed=()) -> tuple[np.ndarray, np.ndarray] | None:
     """
     Args:
         site: 구간별 SiteSamples
@@ -60,14 +65,17 @@ def optimize_profile(stations, ground, site, crossings, costs, standard: Standar
     segment = np.searchsorted(vips, middle, side="right") - 1
     mid_ground = (ground[:-1] + ground[1:]) / 2
     windows = stop_windows(stations[-1], c, fixed)
-    stop_at = [_stop_table(*pair, levels, rise, stations, mid_ground, site, costs, curves)
+    chosen = chosen_stops(stations[-1], c, fixed)
+    stop_at = [_stop_table(*pair, levels, rise, stations, mid_ground, site, costs, curves, chosen)
                for pair in zip(vips, vips[1:])]
 
     # best[p, z, j]: 높이 z 에 기울기 j 로 도착하는 최소 비용.
     # p 는 지금 창에서 정거장을 [아직 두지 않음, 두었음]
     n_shifts = len(shift)
+    first, final = terminal_kinds(c)
+    first_ground, final_ground = terminal_grounds(stations, ground, c)
     best = np.full((2, n_levels, n_shifts), np.inf)
-    best[0] = np.where(_terminal_ok(levels, ground[0], c, max_terminal_height), 0.0, np.inf)[:, None]
+    best[0] = np.where(_terminal_ok(levels, first_ground, c, first), 0.0, np.inf)[:, None]
     history = []
     last = len(vips) - 2
     columns = np.arange(n_shifts)
@@ -112,7 +120,7 @@ def optimize_profile(stations, ground, site, crossings, costs, standard: Standar
         if closing:       # 창을 나가면 정거장을 둔 경우만 남기고 다음 창을 준비
             best = np.stack([best[1], np.full_like(cost, np.inf)])
 
-    ok = _terminal_ok(levels, ground[-1], c, max_terminal_height)
+    ok = _terminal_ok(levels, final_ground, c, final)
     total = np.where(ok[:, None], best[0], np.inf)
     at, j = np.unravel_index(int(total.argmin()), total.shape)
     if not np.isfinite(total[at, j]):
@@ -144,11 +152,12 @@ def _vip_stations(length: float, spacing: float, fixed=()) -> np.ndarray | None:
     return np.array([*out, blocks[-1][1]])
 
 
-def _terminal_ok(levels, ground, station, max_height) -> np.ndarray:
-    if not station.underground_terminals:
+def _terminal_ok(levels, ground, station, kind) -> np.ndarray:
+    low, high = terminal_heights(station, kind)
+    if low == high:
         step = levels[1] - levels[0]
-        return np.abs(levels - ground - MIN_COVER) <= step / 2 + 1e-9
-    return (levels >= ground - station.max_terminal_depth) & (levels <= ground + max_height)
+        return np.abs(levels - ground - low) <= step / 2 + 1e-9
+    return (levels >= ground + low) & (levels <= ground + high)
 
 
 def height_table(length, ground, site, costs, heights) -> tuple[np.ndarray, np.ndarray]:
@@ -186,12 +195,17 @@ def _interval_table(stations, ground, site, crossings, costs, heights) -> np.nda
     return table
 
 
-def _stop_table(a, b, levels, rise, stations, ground, site, costs, curves) -> np.ndarray:
+def _stop_table(a, b, levels, rise, stations, ground, site, costs, curves,
+                chosen=()) -> np.ndarray:
     """VIP a~b 가운데(시종점은 노선 끝)에 정거장을 둘 때의 비용 (도착 높이, 변화량)."""
     half = costs.station.platform_length / 2
     center = half if a == 0 else b - half if b == stations[-1] else (a + b) / 2
     middle = (stations[:-1] + stations[1:]) / 2
     on = np.flatnonzero(np.abs(middle - center) <= half)
     z = levels[:, None] - rise * (b - center) / (b - a)
-    return (station_costs(z - ground[on].mean(), np.diff(stations)[on], site.take(on), costs)
+    height = z - ground[on].mean()
+    kind = next((k for at, k in chosen if abs(at - center) < 1e-6), None)
+    short = kind_shortfall(kind, height, site.water[on].any(), costs.station, KIND_MARGIN)
+    return (station_costs(height, np.diff(stations)[on], site.take(on), costs)
+            + (short > 0) * WRONG_KIND + short * WRONG_KIND / 100
             + curve_dislike(platform_radius(center - half, center + half, curves), costs.station))

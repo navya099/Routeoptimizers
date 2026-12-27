@@ -1,5 +1,6 @@
 import math
 
+from core.evaluate import WRONG_KIND
 from core.standards import load_standard
 from ga.diversity import select_alternatives
 from ga.ga import GeneticAlgorithm
@@ -27,4 +28,7 @@ def run_process(start, end, n_candidates, n_generations, chain, site=None, stand
                           site=site, standard=standard, vias=vias)
     economical = list(ga.evolve())
     compliant = list(ga.enforce_conditions(strict))
-    return select_alternatives(economical + compliant)
+    found = economical + compliant
+    # 고른 정거장 형식을 지킨 안이 있으면 지키지 못한 안은 뺀다
+    kept = [c for c in found if c.route is not None and WRONG_KIND not in c.evaluation.violations]
+    return select_alternatives(kept or found)

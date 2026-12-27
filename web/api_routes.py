@@ -6,7 +6,7 @@ import math
 from flask import Blueprint, jsonify, request
 
 from local.localentry import check_sites, compute
-from core.standards import DEFAULT_CLASS, OptionError, class_names, load_standard
+from core.standards import DEFAULT_CLASS, STATION_KINDS, OptionError, class_names, load_standard
 from gis.osm import OsmUnavailableError
 from out.comparison_report import render_comparison_report
 from xref.srtm30 import DemCoverageError
@@ -89,12 +89,19 @@ def _parse_design(data) -> tuple[tuple, tuple, dict]:
     except ValueError as e:
         raise ValueError(f"each of 'vias' {e}") from None
 
+    kinds = data.get("station_kinds") or []
+    if not isinstance(kinds, list) or not all(k is None or k in ("", *STATION_KINDS) for k in kinds):
+        raise ValueError(f"'station_kinds' must be a list of {', '.join(STATION_KINDS)} or null")
+    if kinds and len(kinds) != len(vias) + 2:
+        raise ValueError("'station_kinds' must have one item for start, each of 'vias' and end")
+
     line_class = data.get("line_class", DEFAULT_CLASS)
     if line_class not in class_names():
         raise ValueError(f"'line_class' must be one of {', '.join(class_names())}")
     return start, end, {
         "line_class": line_class,
         "vias": vias,
+        "station_kinds": kinds,
         "station_count": _parse_option(data, "station_count", int),
         "platform_length": _parse_option(data, "platform_length", float),
         "max_grade": _parse_option(data, "max_grade", float),

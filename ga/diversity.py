@@ -46,11 +46,15 @@ def select_alternatives(candidates) -> list:
     """
     조건을 모두 지키는 대안, 이어서 위반이 있는 대안. 각각 점수 순이다.
 
-    가장 싼 무위반안보다 비싼 위반안은 고를 이유가 없으므로 뺀다.
+    가장 싼 무위반안보다 비싼 위반안은 고를 이유가 없으므로 뺀다. 무위반안이 없으면
+    위반이 가장 짧은 안을 맨 앞에 둔다. 점수 순으로만 두면 크게 위반하는 싼 안에 가려진다.
     """
     ranked = sorted((c for c in candidates if c.route is not None and c.evaluation.constraints_ok),
                     key=lambda c: c.fitness, reverse=True)
     clean = distinct([c for c in ranked if not c.evaluation.violations])
     flagged = distinct([c for c in ranked if c.evaluation.violations])
+    if not clean and flagged:
+        least = min(ranked, key=lambda c: (sum(c.evaluation.violations.values()), c.evaluation.cost))
+        return [least] + [f for f in flagged if f is not least]
     limit = min((c.evaluation.cost for c in clean), default=float("inf"))
     return clean + [f for f in flagged if f.evaluation.cost < limit]

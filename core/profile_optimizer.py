@@ -50,7 +50,7 @@ def optimize_profile(stations, ground, site, crossings, costs, standard: Standar
     vips = _vip_stations(stations[-1], spacing, fixed, spans, room)
     if vips is None:
         return None
-    levels = np.arange(np.floor((ground.min() - c.max_terminal_depth) / level_step),
+    levels = np.arange(np.floor((ground.min() - c.max_depth) / level_step),
                        np.ceil((ground.max() + 40.0) / level_step) + 1) * level_step
     heights = np.arange(HEIGHT_RANGE[0], HEIGHT_RANGE[1] + height_step / 2, height_step)
     table = _interval_table(stations, ground, site, crossings, costs, heights)

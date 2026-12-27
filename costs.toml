@@ -63,7 +63,6 @@ grade_penalty = 1000            # 초과 1 permil 당 벌점
 kind_penalty = 50000            # 사용자가 고른 형식(지상/고가/지하)을 지키지 못한 정거장 1개소당 벌점
 search_ratio = 0.25             # 중간 정거장을 옮길 수 있는 범위 / 정거장 간격
 underground_terminals = true    # false 면 시종점을 지상(지반 + 5m)에 고정
-max_terminal_depth = 40.0       # [임시] 시종점 최대 깊이 (m)
 
 [underground]           # 기존 지하시설. 서울교통공사 구간은 역별 실측 심도(data/subway_depth.csv)를 쓴다
 rail_depth = 20.0       # [임시] 심도 자료가 없는 철도/지하철

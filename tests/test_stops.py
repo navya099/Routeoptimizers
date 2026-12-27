@@ -9,7 +9,7 @@ import pytest
 from core.costs import load_costs
 from core.sections import SiteSamples, build_sections
 from core.route import Curve
-from core.stops import excess_depth, place_stops, platform_radius, underground_cost
+from core.stops import excess_depth, place_stops, platform_radius, terminal_heights, underground_cost
 
 COSTS = load_costs()
 STATIONS = np.arange(0, 10001, 50.0)
@@ -153,3 +153,8 @@ def test_results_can_be_sent_as_json():
     sections = build_sections(STATIONS, np.full(len(STATIONS), 10.0), np.full(len(STATIONS), 10.0),
                               SiteSamples.empty(len(STATIONS) - 1), COSTS)
     json.dumps([dataclasses.asdict(s) for s in place_stops(STATIONS, sections, COSTS)])
+
+
+def test_terminals_share_the_station_depth_limit():
+    station = load_costs().station
+    assert terminal_heights(station, None)[0] == -station.max_depth

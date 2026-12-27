@@ -87,7 +87,7 @@ def terminal_heights(station, kind: str | None) -> tuple[float, float]:
     """시종점 계획고의 (지반에서의 최저, 최고) 높이. 지상 높이로 고정했으면 둘이 같다."""
     if kind is None and not station.underground_terminals:
         return MIN_COVER, MIN_COVER
-    return -station.max_terminal_depth, (
+    return -station.max_depth, (
         MAX_ELEVATED_TERMINAL if kind == ELEVATED else MAX_TERMINAL_HEIGHT)
 
 

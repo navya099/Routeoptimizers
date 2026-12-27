@@ -214,7 +214,7 @@ def _sensitivity_table(s, percent) -> str:
         text = f"대안 {leader}"
         return f'<td class="num">{text if leader == s["leader"] else f"<b>⚠ {text}</b>"}</td>'
     rows = "".join(
-        f'<tr><td>{f["name"]}</td><td>{"임시 (경계값)" if f["boundary"] else "임시" if f["provisional"] else "지침"}</td>'
+        f'<tr><td>{f["name"]}</td><td>{f["source"]}{" (경계값)" if f["boundary"] else ""}</td>'
         f'{cell(f["low_leader"])}{cell(f["high_leader"])}<td>'
         + (", ".join(f'약 {w["ratio"]:.2f}배부터 대안 {w["leader"]}' for w in f["switches"]) or "-") + "</td></tr>"
         for f in s["factors"])

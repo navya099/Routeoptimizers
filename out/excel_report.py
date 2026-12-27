@@ -123,7 +123,7 @@ def _sensitivity_sheet(s) -> pd.DataFrame:
     """항목별로 단가를 낮추고 높일 때 대안마다의 사업비 변화 (억원)."""
     percent = f'{s["spread"]:.0%}'
     return pd.DataFrame([{
-        "항목": f["name"], "근거": "임시(경계값)" if f["boundary"] else "임시" if f["provisional"] else "지침",
+        "항목": f["name"], "근거": f["source"] + ("(경계값)" if f["boundary"] else ""),
         **{f"대안 {i} ({sign}{percent}, 억원)": round(f[side][i] / 100, 1)
            for i in s["compared"] for sign, side in (("-", "low"), ("+", "high"))},
         f"-{percent} 때 1위": f'대안 {f["low_leader"]}', f"+{percent} 때 1위": f'대안 {f["high_leader"]}',

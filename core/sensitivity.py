@@ -23,6 +23,7 @@ class Factor:
     name: str
     items: tuple[str, ...]      # costs.toml 의 "표.항목". 항목이 * 면 표 전체
     provisional: bool = False   # 근거 자료가 없는 [임시] 값
+    case: bool = False          # 실제 사업 사례 한 건에서 구한 값
     boundary: bool = False      # 공법이 갈리는 경계. 탐색이 종단을 여기에 맞추므로 노선을 고정하면 영향이 과장된다
 
 
@@ -30,8 +31,8 @@ FACTORS = (
     Factor("건물 보상 단가", ("building.per_m2",), True),
     Factor("시가지 가정 건폐율", (COVERAGE,), True),
     Factor("정거장 부지 폭", ("station.half_width",), True),
-    Factor("지하역사 면적", ("station.underground_area",), True),
-    Factor("NATM 최소 깊이", ("tunnel.natm_min_depth",), True, True),
+    Factor("지하역사 면적", ("station.underground_area",), case=True),
+    Factor("NATM 최소 깊이", ("tunnel.natm_min_depth",), case=True, boundary=True),
     Factor("환기구 간격", ("tunnel.ventilation_spacing",), True),
     Factor("토공 기준 높이", ("earthwork.free_height",), True),
     Factor("입체교차 단가", ("crossing.*",), True),
@@ -41,7 +42,7 @@ FACTORS = (
     Factor("토공 공사비", ("per_km.earthwork", "earthwork.cut_per_m3", "earthwork.fill_per_m3")),
     Factor("정거장 공사비", tuple(f"station.{k}" for k in (
         "surface", "elevated", "underground", "surface_building", "elevated_building",
-        "underground_building_per_m2", "terminal_building", "communication"))),
+        "underground_building_per_m2", "terminal_building", "communication", "cavern", "cavern_building"))),
     Factor("궤도·시스템 공사비", ("track.*",)),
 )
 
@@ -79,7 +80,7 @@ def analyze(candidates, site=None) -> dict | None:
         json 직렬화 가능한 dict. 대안이 없으면 None
             compared: 비교한 대안 번호. 조건을 지키는 안, 없으면 전체
             leader: 지금 단가로 가장 싼 대안
-            factors: 항목별 {name, provisional, boundary, low, high, low_leader, high_leader, switches}.
+            factors: 항목별 {name, provisional, source, boundary, low, high, low_leader, high_leader, switches}.
                 low, high 는 SPREAD 만큼 낮추고 높일 때 대안 번호별 사업비 변화(백만원).
                 어느 대안에도 1억원 넘게 영향을 주지 않는 항목은 뺀다.
                 switches 는 1위가 바뀌는 지점 [{ratio, leader}]
@@ -104,7 +105,8 @@ def analyze(candidates, site=None) -> dict | None:
             continue
         changes.append((f, change))
         factors.append({
-            "name": f.name, "provisional": f.provisional, "boundary": f.boundary,
+            "name": f.name, "provisional": f.provisional,
+            "source": "임시" if f.provisional else "사례" if f.case else "지침", "boundary": f.boundary,
             "low": dict(zip(ids, change[0].round(1).tolist())),
             "high": dict(zip(ids, change[-1].round(1).tolist())),
             "low_leader": ids[int((base + change[0]).argmin())],

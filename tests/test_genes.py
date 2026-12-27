@@ -1,5 +1,4 @@
 # tests/test_genes.py
-import math
 import random
 
 import pytest
@@ -58,10 +57,9 @@ def test_mutate_plan():
     assert mutate_plan(A, rate=0.0, distance=500) == A
 
 
-def test_moved_ip_can_reset_nearby_profile():
-    results = [mutate_plan(A, 1.0, 500).vips for _ in range(50)]
-    assert any(all(math.isnan(e) for _, e in vips) for vips in results)
-    assert any(vips == A.vips for vips in results)
+def test_moved_ip_reoptimizes_profile():
+    assert mutate_plan(A, 1.0, 500).vips is None
+    assert mutate_plan(A, 0.0, 500).vips == A.vips
 
 
 def test_radius_stays_in_range():

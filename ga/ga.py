@@ -4,11 +4,18 @@ import random
 
 import numpy as np
 
+from core.corridor import CorridorFinder, simplify
 from core.evaluate import Evaluator, HARD_PENALTY
 from core.plan_creator import PlanCreator
 from core.route_builder import RouteBuilder, progress
 from ga.candidate import Candidate
+from ga.diversity import group
 from ga.genes import Genes, crossover, drop_sharp_ips, mutate_plan, mutate_profile
+from xref.utils.coordinate_utils import convert_coordinates
+
+MAX_CORRIDORS = 5
+CORRIDOR_SHARE = 0.3          # 초기 후보 가운데 회랑을 따르는 비율
+CORRIDOR_RADIUS = 2000.0      # 회랑 후보의 희망 반경 (m). 이웃 곡선과 겹치면 줄어든다
 
 logger = logging.getLogger(__name__)
 
@@ -33,11 +40,28 @@ class GeneticAlgorithm:
         self.population: list[Candidate] = []
 
     def initialize_population(self):
-        self.population = []
-        for _ in range(self.n_candidates):
+        """최소비용 회랑을 따르는 후보와 무작위 후보. 종단은 평가할 때 최적화된다."""
+        self.population = [Candidate(g) for g in self._corridor_genes(round(self.n_candidates * CORRIDOR_SHARE))]
+        while len(self.population) < self.n_candidates:
             ip, angles = self.ac.generate_ip_linestring(self.start, self.end)
             self.population.append(Candidate(
                 Genes(tuple(ip.coords), tuple(self.ac.calculate_radius_list(angles)))))
+
+    def _corridor_genes(self, count: int) -> list[Genes]:
+        """회랑마다 IP 를 성기게/촘촘하게 둔 유전자. 회랑의 순위대로 섞어 count 개."""
+        if count < 1:
+            return []
+        ends = convert_coordinates([(p[1], p[0]) for p in (self.start, self.end)], 4326, 5186)
+        finder = CorridorFinder(*ends, self.builder.dem, self.builder.site, self.builder.costs)
+        paths = finder.find(min(MAX_CORRIDORS, count))
+        out = []
+        for tolerance in (0.015, 0.008, 0.03):
+            for path in paths:
+                ips = simplify(path, tolerance * finder.distance)
+                genes = drop_sharp_ips(Genes(ips, (CORRIDOR_RADIUS,) * (len(ips) - 2)))
+                if genes not in out:
+                    out.append(genes)
+        return out[:count]
 
     def evaluate_candidate(self, candidate: Candidate) -> None:
         genes = candidate.genes
@@ -71,8 +95,16 @@ class GeneticAlgorithm:
             logger.warning("유효 후보 없음 — 상위 %d개로 진행", len(valid))
 
         n_elite = max(2, int(self.elite_ratio * len(valid)))
-        elites = valid[:n_elite]
-        parents = [self._tournament(valid) for _ in range(max(2, len(self.population)))]
+        # 노선대별 최선을 먼저 살려 한 노선대로 쏠리지 않게 한다
+        groups = group(valid, n_elite)
+        kept = {id(g[0]) for g in groups}
+        others = [c for c in valid if id(c) not in kept]
+        elites = [g[0] for g in groups] + others[:n_elite - len(groups)]
+        parents = []
+        while len(parents) < max(2, len(self.population)):
+            # 절반은 전체에서, 절반은 한 노선대 안에서 짝을 고른다
+            pool = random.choice(groups) if groups and random.random() < 0.5 else valid
+            parents += [self._tournament(pool), self._tournament(pool)]
         return elites, parents
 
     def _tournament(self, candidates: list[Candidate]) -> Candidate:

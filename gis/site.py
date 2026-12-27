@@ -13,6 +13,7 @@ from rasterio.features import rasterize
 from rasterio.transform import from_origin
 from scipy.ndimage import distance_transform_edt, uniform_filter
 
+from core.corridor import study_area
 from core.costs import load_costs
 from core.sections import OFFSETS, SiteSamples
 from gis import osm
@@ -78,10 +79,8 @@ class SiteMap:
     @classmethod
     def around(cls, pbf, start, end, dem) -> "SiteMap":
         """시종점 (위도, 경도) 주변. 후보 노선이 벗어날 수 있는 폭만큼 여유를 둔다."""
-        pts = np.array(convert_coordinates([(p[1], p[0]) for p in (start, end)], 4326, 5186))
-        margin = max(3000.0, 0.35 * math.dist(*pts))
-        west, south = pts.min(axis=0) - margin
-        east, north = pts.max(axis=0) + margin
+        west, south, east, north = study_area(
+            *convert_coordinates([(p[1], p[0]) for p in (start, end)], 4326, 5186))
         corners = np.array(convert_coordinates(
             [(west, south), (west, north), (east, south), (east, north)], 5186, 4326))
         layers = osm.load_layers(pbf, (*corners.min(axis=0), *corners.max(axis=0)))
@@ -118,6 +117,35 @@ class SiteMap:
             existing_low=low.min(axis=1), existing_high=high.max(axis=1),
             building=building.mean(axis=1),
         )
+
+    def coarse(self, x0, y0, cell, shape, assumed_coverage: float) -> SiteSamples:
+        """왼쪽 위가 (x0, y0) 인 넓은 격자의 칸별 현장 조건. 비율은 칸 평균이다."""
+        k = round(cell / CELL)
+        top, left = round((self.y0 - y0) / CELL), round((x0 - self.x0) / CELL)
+        rows, cols = shape
+        fine = np.full((rows * k, cols * k), _RESTRICTED, np.uint8)
+        part = self.grid[top:top + rows * k, left:left + cols * k]
+        fine[:part.shape[0], :part.shape[1]] = part
+
+        def share(bit):
+            on = (fine & bit > 0).reshape(rows, k, cols, k)
+            return on.mean(axis=(1, 3)).ravel()
+
+        n = rows * cols
+        building = share(_BUILDING) + share(_ASSUMED) * assumed_coverage
+        low, high = np.full(n, np.inf), np.full(n, -np.inf)
+        u = self.underground
+        row, col = np.divmod(u.cells, self.shape[1])
+        row, col = (row - top) // k, (col - left) // k
+        inside = (row >= 0) & (row < rows) & (col >= 0) & (col < cols)
+        index = (row * cols + col)[inside]
+        np.minimum.at(low, index, u.low[:-1][inside])
+        np.maximum.at(high, index, u.high[:-1][inside])
+        return SiteSamples(
+            water=share(_WATER) > 0.3, restricted=share(_RESTRICTED), bank=np.zeros(n),
+            urban=share(_URBAN) > 0.5, road=share(_ROAD),
+            building=np.repeat(np.minimum(building, 1.0)[:, None], len(OFFSETS), axis=1),
+            existing_low=low, existing_high=high)
 
     def crossings(self, tm_coords) -> list[tuple[float, str]]:
         """도로/철도/소하천 횡단 [(측점, 단가 이름)]."""

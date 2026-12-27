@@ -28,11 +28,15 @@ _BRANCHES = {"성수지선": 2, "신정지선": 2, "마천지선": 5, "하남선
 
 @lru_cache(maxsize=1)
 def station_depths() -> dict[int, dict[str, float]]:
-    """호선 → {역 이름: 선로 깊이 (m)}. 지상역과 고가역은 0."""
+    """
+    호선 → {역 이름: 선로기준 깊이 (m)}.
+
+    도로면(G.L)에서 레일면(R.L)까지이며 지하는 +, 고가는 -. 승강장기준보다 1.1m 깊다.
+    """
     out: dict[int, dict[str, float]] = defaultdict(dict)
     with open(DATA, encoding="utf-8", newline="") as f:
         for row in csv.DictReader(f):
-            out[int(row["line"])][normalize(row["name"])] = max(float(row["depth"]), 0.0)
+            out[int(row["line"])][normalize(row["name"])] = float(row["depth"])
     return dict(out)
 
 

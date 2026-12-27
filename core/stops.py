@@ -5,9 +5,12 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
 
-from core.sections import BRIDGE, BRIDGE_HALF_WIDTH, TUNNEL, Sections, building_cost
+from core.sections import (
+    BRIDGE, BRIDGE_HALF_WIDTH, BRIDGE_HEIGHT, TUNNEL, Sections, SiteSamples, building_cost,
+)
 
 SURFACE, ELEVATED, UNDERGROUND = "지상", "고가", "지하"
+UNUSABLE = 1e6      # 하천 위나 보호구역 안을 피하게 하는 벌점
 
 
 @dataclass(frozen=True)
@@ -29,6 +32,41 @@ def underground_cost(depth, station) -> np.ndarray:
     return structure + station.underground_area * station.underground_building_per_m2
 
 
+def stop_windows(length: float, station) -> list[tuple[float, float]]:
+    """중간 정거장마다 승강장 중심을 둘 수 있는 측점 범위."""
+    spacing = length / (station.count - 1)
+    reach = station.search_ratio * spacing
+    return [(k * spacing - reach, k * spacing + reach) for k in range(1, station.count - 1)]
+
+
+def structure_cost(height, under, elevated, urban, station) -> np.ndarray:
+    """형식별 정거장 공사비 (역사 건축 포함)."""
+    area = np.asarray(urban, dtype=int)
+    return np.select(
+        [under, elevated],
+        [underground_cost(-height, station),
+         np.asarray(station.elevated)[area] + station.elevated_building],
+        np.asarray(station.surface)[area] + station.surface_building)
+
+
+def station_costs(height, length, site: SiteSamples, costs) -> np.ndarray:
+    """승강장이 놓이는 구간들(length, site)에 높이 height 로 정거장을 둘 때의 공사비와 부지 보상비."""
+    c = costs.station
+    height = np.asarray(height, dtype=float)
+    water = site.water.any()
+    under = height < (-costs.constraint.water_cover / 2 if water else -c.open_cut_depth)
+    elevated = ~under & (water | (height >= BRIDGE_HEIGHT))
+    unusable = water or site.restricted.any()
+    return (structure_cost(height, under, elevated, site.urban.mean() > 0.5, c)
+            + extra_land(length, site, costs).sum() + unusable * UNUSABLE)
+
+
+def extra_land(length, site: SiteSamples, costs) -> np.ndarray:
+    """노선 폭 밖 정거장 부지의 건물 보상비."""
+    return (building_cost(length, costs.station.half_width, site, costs)
+            - building_cost(length, BRIDGE_HALF_WIDTH, site, costs))
+
+
 def place_stops(stations, sections: Sections, costs) -> list[Stop]:
     """
     시점, 종점과 그 사이 중간 정거장을 둔다.
@@ -48,13 +86,8 @@ def place_stops(stations, sections: Sections, costs) -> list[Stop]:
     under = (kinds == TUNNEL).any(axis=1) | (height < -c.open_cut_depth)
     elevated = ~under & (kinds == BRIDGE).any(axis=1)
     urban = sliding_window_view(sections.site.urban, n).mean(axis=1) > 0.5
-    cost = np.select(
-        [under, elevated],
-        [underground_cost(-height, c), np.asarray(c.elevated)[urban.astype(int)] + c.elevated_building],
-        np.asarray(c.surface)[urban.astype(int)] + c.surface_building)
-    land = sliding_window_view(
-        building_cost(sections.length, c.half_width, sections.site, costs)
-        - building_cost(sections.length, BRIDGE_HALF_WIDTH, sections.site, costs), n).sum(axis=1)
+    cost = structure_cost(height, under, elevated, urban, c)
+    land = sliding_window_view(extra_land(sections.length, sections.site, costs), n).sum(axis=1)
     center = (stations[:m - n + 1] + stations[n:]) / 2
 
     unusable = sliding_window_view(
@@ -69,7 +102,7 @@ def place_stops(stations, sections: Sections, costs) -> list[Stop]:
         else:
             off = np.abs(center - k * spacing)
             near = np.flatnonzero(off <= max(off.min(), c.search_ratio * spacing))
-            score = (cost + land + excess * 1000 * c.grade_penalty + unusable * 1e6
+            score = (cost + land + excess * 1000 * c.grade_penalty + unusable * UNUSABLE
                      + off * 1e-3)[near]     # 조건이 같으면 등간격에 가까운 곳
             i, name = int(near[score.argmin()]), f"중간{k}"
         stops.append(Stop(

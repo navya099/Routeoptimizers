@@ -94,7 +94,8 @@ def facility_points(layer, stations, dem, default_depth, line_depth) -> tuple[np
     for n, line in measured_lines(lines, stations, lambda p: _ground(dem, p)).items():
         on_line = number[way] == n
         measured = line.elevation_at(xy[on_line], ground[on_line])
-        z[on_line] = np.where(np.isnan(measured), z[on_line], measured)
+        z[on_line] = np.where(np.isnan(measured), z[on_line],
+                              np.minimum(measured, ground[on_line]))   # 지하 구간이므로 지반보다 낮다
     return xy, z
 
 

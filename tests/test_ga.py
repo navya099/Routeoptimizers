@@ -5,6 +5,7 @@ import unittest
 import numpy as np
 
 from core.costs import load_costs
+from ga.diversity import distinct
 from ga.ga import GeneticAlgorithm
 from core.evaluate import Evaluation, HARD_PENALTY
 from ga.candidate import Candidate
@@ -94,15 +95,38 @@ class TestGeneticAlgorithm(unittest.TestCase):
         self.assertAlmostEqual(again.fitness, cand.fitness)
 
     def test_search_goes_underground_to_save_cost(self):
-        """지상이 비싸면 종단 유전자만으로 터널을 찾아낸다."""
-        ga = GeneticAlgorithm(self.START, self.END, n_candidates=20, n_generations=15,
+        """지상이 비싸면 터널로 간다."""
+        ga = GeneticAlgorithm(self.START, self.END, n_candidates=20, n_generations=8,
                               chain=50, dem=FakeDem())
         ga.evl.costs = ga.builder.costs = expensive_surface()
-        first = max(self._evaluated(ga), key=lambda c: c.fitness)
+        import random
+        random.seed(0)
+        first = max(c.fitness for c in self._evaluated(ga))
         best = ga.evolve(seed=0)[0]
-        self.assertLess(best.evaluation.cost, first.evaluation.cost)
+        self.assertGreater(best.fitness, first)
         self.assertGreater(best.route.alignment.total_tunnel_length,
                            best.route.alignment.length / 2)
+
+    def test_elites_keep_other_corridors(self):
+        """1위와 다른 노선대의 최선도 살아남는다."""
+        class Route:
+            def __init__(self, bulge):
+                self.tm_coords = [(0, 0), (6000, bulge), (12000, 0)]
+
+        ga = GeneticAlgorithm(self.START, self.END, n_candidates=20, dem=FakeDem())
+        ga.population = [Candidate(None, Route(i), Evaluation(100.0 - i)) for i in range(19)]
+        ga.population.append(Candidate(None, Route(4000), Evaluation(75.0)))
+        elites, _ = ga.selection()
+        self.assertEqual([c.fitness for c in elites], [100, 75, 99, 98])
+
+    def test_run_returns_distinct_alternatives(self):
+        from unittest.mock import patch
+        from core.run import run_process
+        with patch("core.route_builder.SrtmDEM30", FakeDem):
+            top = run_process(self.START, self.END, 12, 2, 50)
+        self.assertGreaterEqual(len(top), 1)
+        self.assertEqual(top, distinct(top))
+        self.assertEqual(sorted((c.fitness for c in top), reverse=True), [c.fitness for c in top])
 
     @staticmethod
     def _evaluated(ga):

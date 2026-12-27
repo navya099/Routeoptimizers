@@ -61,8 +61,8 @@ def compute_route():
 
     # 파라미터 (기본값 + 상한 클램프)
     try:
-        n_candidates = int(data.get("n_candidates", 50))
-        n_generations = int(data.get("n_generations", 100))
+        n_candidates = int(data.get("n_candidates", 40))
+        n_generations = int(data.get("n_generations", 30))
         top_n = int(data.get("top_n", 10))
         chain = int(data.get("chain", 25))
     except (TypeError, ValueError, OverflowError):

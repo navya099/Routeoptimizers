@@ -8,15 +8,13 @@
 import math
 from dataclasses import dataclass, field
 
-import numpy as np
 
 from core.costs import load_costs
 from core.route import Route
 from core.stops import Stop, place_stops
 from core.sections import (
-    BRIDGE, BRIDGE_HALF_WIDTH, EARTH, TUNNEL,
-    bridge_cost, building_cost, earthwork_cost, earthwork_half_width, is_box, runs,
-    tunnel_compensation, tunnel_cost,
+    BRIDGE, EARTH, TUNNEL,
+    is_box, river_excess, runs, section_costs, section_shortfalls, shortfall_prices,
 )
 
 HARD_PENALTY = -1e6
@@ -30,6 +28,10 @@ class Evaluation:
     violations: dict[str, float] = field(default_factory=dict)  # 조건 위반 연장 (m)
     constraints_ok: bool = True
     stops: tuple[Stop, ...] = ()
+
+
+def track_per_km(costs) -> float:
+    return sum(vars(costs.track).values())
 
 
 class Evaluator:
@@ -56,69 +58,46 @@ class Evaluator:
             return True
         return route.alignment.max_abs_grade > self.max_grade + 1e-6
 
-    def _track_per_km(self) -> float:
-        return sum(vars(self.costs.track).values())
-
     def _baseline(self, route: Route) -> float:
         km = math.dist(route.tm_coords[0], route.tm_coords[-1]) / 1000
         station = self.costs.station
-        return (km * (self.costs.per_km.earthwork[0] + self._track_per_km())
+        return (km * (self.costs.per_km.earthwork[0] + track_per_km(self.costs))
                 + station.count * (station.surface[0] + station.surface_building))
 
     def _breakdown(self, route: Route, stops) -> dict[str, float]:
         c, s = self.costs, route.sections
-        earth, bridge, tunnel = (s.kind == k for k in (EARTH, BRIDGE, TUNNEL))
-        box = tunnel & is_box(s.height, c)
-
-        half_width = np.where(earth, earthwork_half_width(s.height, c), BRIDGE_HALF_WIDTH)
-        compensation = np.where(
-            tunnel, tunnel_compensation(s.length, s.height, s.site, c),
-            building_cost(s.length, half_width, s.site, c))
-        ventilation = sum(
-            s.length[i:j].sum() // c.tunnel.ventilation_spacing
-            for on, i, j in runs(tunnel & ~box) if on) * c.tunnel.ventilation
-
-        return {k: float(v) for k, v in {
-            "토공": earthwork_cost(s.length, s.height, s.site.urban, c)[earth].sum(),
-            "교량": bridge_cost(s.length, s.site, c)[bridge].sum(),
-            "터널": tunnel_cost(s.length, s.height, s.site.urban, c)[tunnel].sum() + ventilation,
-            "궤도/시스템": route.alignment.length * self._track_per_km() / 1000,
-            "정거장": sum(stop.cost for stop in stops),
-            "건물보상": compensation.sum() + sum(stop.compensation for stop in stops),
-            "입체교차": sum(
+        parts = {k: float(v.sum()) for k, v in section_costs(s, c).items()}
+        natm = (s.kind == TUNNEL) & ~is_box(s.height, c)
+        shafts = sum(
+            s.length[i:j].sum() // c.tunnel.ventilation_spacing for on, i, j in runs(natm) if on)
+        return {
+            "토공": parts["토공"],
+            "교량": parts["교량"],
+            "터널": parts["터널"] + float(shafts * c.tunnel.ventilation),
+            "궤도/시스템": route.alignment.length * track_per_km(c) / 1000,
+            "정거장": float(sum(stop.cost for stop in stops)),
+            "건물보상": parts["건물보상"] + sum(stop.compensation for stop in stops),
+            "입체교차": float(sum(
                 getattr(c.crossing, cls) for sta, cls in route.crossings
-                if route.section_kind_at(sta) == EARTH),
-            "도로이설": (s.length * s.site.road)[earth | box].sum() * c.road.relocation_per_m,
-        }.items()}
+                if route.section_kind_at(sta) == EARTH)),
+            "도로이설": parts["도로이설"],
+        }
 
     def _violations(self, route: Route, stops) -> tuple[float, dict[str, float]]:
-        c, s = self.costs.constraint, route.sections
-        required = np.where(s.kind == TUNNEL, c.water_cover, c.water_clearance)
-        actual = np.where(s.kind == TUNNEL, -s.height, s.height)
-        shortage = np.where(s.site.water, np.maximum(required - actual, 0.0), 0.0)
-        restricted = s.length * s.site.restricted * (s.kind != TUNNEL)
-
-        along = sum(
-            max(0.0, s.length[i:j].sum()
-                - max(c.free_water_length, c.max_skew_ratio * 2 * s.site.bank[i:j].max()))
-            for on, i, j in runs(s.site.water & (s.kind == BRIDGE)) if on)
-
-        # 기존 지하시설과 높이차가 모자란 구간
-        u, gap = self.costs.underground, np.abs(s.existing_gap())
-        clash = np.where(s.height < -u.free_depth, np.maximum(1 - gap / u.clearance, 0.0), 0.0)
+        c, s = self.costs, route.sections
+        shortfalls = section_shortfalls(s, c)
+        prices = shortfall_prices(c)
+        along = sum(excess for *_, excess in river_excess(
+            s.site.water & (s.kind == BRIDGE), s.length, s.site, c))
         steep = sum(stop.excess_grade for stop in stops)
 
-        penalty = ((shortage * s.length).sum() * c.water_penalty
-                   + restricted.sum() * c.restricted_penalty
-                   + along * c.along_river_penalty
-                   + (clash * s.length).sum() * u.penalty
-                   + steep * 1000 * self.costs.station.grade_penalty)
-        violations = {
-            "하천 여유고 부족": float(s.length[shortage > 0].sum()),
-            "하천 종단 통과": float(along),
-            "기존 지하시설 저촉": float(s.length[clash > 0].sum()),
-            "정거장 급기울기": float(
-                sum(stop.excess_grade > 0 for stop in stops) * self.costs.station.platform_length),
-            "보호구역/범위 밖 지상 통과": float(restricted.sum()),
-        }
+        penalty = (sum((v * s.length).sum() * prices[k] for k, v in shortfalls.items())
+                   + along * c.constraint.along_river_penalty
+                   + steep * 1000 * c.station.grade_penalty)
+        violations = {k: float(s.length[v > 0].sum()) for k, v in shortfalls.items()}
+        restricted = "보호구역/범위 밖 지상 통과"
+        violations[restricted] = float((shortfalls[restricted] * s.length).sum())
+        violations["하천 종단 통과"] = float(along)
+        violations["정거장 급기울기"] = float(
+            sum(stop.excess_grade > 0 for stop in stops) * c.station.platform_length)
         return float(penalty), {k: v for k, v in violations.items() if v > 0}

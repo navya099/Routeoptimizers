@@ -11,6 +11,7 @@ from myalignment.profile import Profile, ProfileType
 from core.costs import load_costs
 from core.curveadjuster import adjust_radii
 from core.profilecreator import create_profile, ground_vip_stations
+from core.profile_optimizer import optimize_profile
 from core.route import Route
 from core.sections import SiteSamples, build_sections, to_structures
 from xref.srtm30 import SrtmDEM30
@@ -39,7 +40,8 @@ class RouteBuilder:
         Args:
             ip_coords: BP, IP..., EP 의 TM 좌표
             radii: 중간 IP 별 희망 반경 (겹치면 줄어든다)
-            vips: (진행도, 계획고) 목록. 진행도 0 과 1 은 시종점. 생략하면 지반을 따른다
+            vips: (진행도, 계획고) 목록. 진행도 0 과 1 은 시종점.
+                생략하면 사업비가 가장 적은 종단을 찾는다
         Returns:
             곡선을 배치할 수 없는 IP 배열이면 None
         """
@@ -53,9 +55,17 @@ class RouteBuilder:
         wgs_coords = convert_coordinates(tm_coords, 5186, 4326)
         ground = self.dem.get_elevations(wgs_coords)
 
+        if self.site is None:
+            samples, crossings = SiteSamples.empty(len(stations) - 1), []
+        else:
+            samples = self.site.sample(tm_coords, self.costs.building.assumed_coverage)
+            crossings = self.site.crossings(tm_coords)
+
         if vips is None:
-            vip_stations, vip_elevs = ground_vip_stations(stations[-1]), None
-            ends = (np.nan, np.nan)
+            found = optimize_profile(stations, ground, samples, crossings, self.costs,
+                                     max_terminal_height=MAX_TERMINAL_HEIGHT)
+            vip_stations, vip_elevs = found or (ground_vip_stations(stations[-1]), None)
+            ends = (vip_elevs[0], vip_elevs[-1]) if found else (np.nan, np.nan)
         else:
             # 노선이 잠시 되돌아가는 곳에서도 진행도가 줄지 않게 한다
             along = np.maximum.accumulate(progress(tm_coords, ip_coords[0], ip_coords[-1]))
@@ -66,12 +76,6 @@ class RouteBuilder:
             stations, ground, vip_stations, vip_elevs, end_elevations=ends,
             terminal_grade=self.costs.station.max_grade)
         design = np.interp(stations, vip_stations, vip_elevs).tolist()
-
-        if self.site is None:
-            samples, crossings = SiteSamples.empty(len(stations) - 1), []
-        else:
-            samples = self.site.sample(tm_coords, self.costs.building.assumed_coverage)
-            crossings = self.site.crossings(tm_coords)
         sections = build_sections(stations, design, ground, samples, self.costs)
 
         alignment = Alignment(

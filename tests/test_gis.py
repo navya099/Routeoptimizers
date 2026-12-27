@@ -265,7 +265,7 @@ def test_station_names():
         "서울", "서울", "디지털미디어시티", "종로3가"]
     assert line_number("서울지하철 7호선") == 7 and line_number("하남선") == 5
     assert line_number("인천 도시철도 1호선") is None
-    assert station_depths()[8]["산성"] == 55.79 and station_depths()[2]["뚝섬"] == 0
+    assert station_depths()[8]["산성"] == 55.79 and station_depths()[2]["뚝섬"] < 0
 
 
 @pytest.mark.parametrize("tunnel, expected", [

@@ -18,14 +18,13 @@ from core.route_builder import progress
 
 MIN_RADIUS, MAX_RADIUS = 600.0, 20000.0
 VIPS_PER_CHANGE = 15         # 긴 노선은 VIP 이 개수마다 한 번씩 더 변이
-FOLLOW_GROUND = math.nan     # VIP 계획고가 이 값이면 지반을 따른다
 
 
 @dataclass(frozen=True)
 class Genes:
     ips: tuple[tuple[float, float], ...]      # BP, IP..., EP (TM)
     radii: tuple[float, ...]                  # 중간 IP 별 희망 반경
-    vips: tuple[tuple[float, float], ...] | None = None   # (진행도, 계획고). 0 과 1 은 시종점. None 이면 지반 추종
+    vips: tuple[tuple[float, float], ...] | None = None   # (진행도, 계획고). 0 과 1 은 시종점. None 이면 평가할 때 최적화
 
     def __post_init__(self):
         if len(self.radii) != len(self.ips) - 2:
@@ -60,24 +59,18 @@ def drop_sharp_ips(genes: Genes) -> Genes:
 
 
 def mutate_plan(genes: Genes, rate: float, distance: float) -> Genes:
-    """IP 이동과 반경 변경. 옮긴 IP 근처의 종단은 절반 확률로 지반을 다시 따른다."""
-    ips, radii, moved = list(genes.ips), list(genes.radii), []
+    """IP 이동과 반경 변경. IP 를 옮기면 종단은 물려받지 않고 새로 최적화한다."""
+    ips, radii, moved = list(genes.ips), list(genes.radii), False
     for i in range(1, len(ips) - 1):
         if random.random() < rate:
-            moved.append(i)
+            moved = True
             x, y = ips[i]
             ips[i] = (x + random.uniform(-distance, distance),
                       y + random.uniform(-distance, distance))
         if random.random() < rate:
             radii[i - 1] = mutate_radius(radii[i - 1])
 
-    vips = genes.vips
-    if vips is not None and moved and random.random() < 0.5:
-        p = progress(ips, ips[0], ips[-1])
-        spans = [(p[i - 1], p[i + 1]) for i in moved]
-        vips = tuple((u, FOLLOW_GROUND if any(lo < u < hi for lo, hi in spans) else e)
-                     for u, e in vips)
-    return Genes(tuple(ips), tuple(radii), vips)
+    return Genes(tuple(ips), tuple(radii), None if moved else genes.vips)
 
 
 def mutate_radius(radius: float) -> float:

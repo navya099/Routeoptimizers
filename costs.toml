@@ -36,21 +36,26 @@ terminal_building = 0           # 시종점 역사가 중간역보다 더 드는
 communication = 0               # 역당 통신설비. 도시철도는 track.communication 에 포함
 surface_building = 6580         # 표 III-86 전동차전용 지상 역사
 elevated_building = 5690        # 표 III-86 전동차전용 선하 역사
-# 지하정거장: 표 III-123 10량 200m 의 개착 2~5층 공사비. 깊이는 서울교통공사 역사심도정보에서
+# 지하정거장: 표 III-123 개착 2~5층 공사비. 승강장 120m(6량)와 200m(10량) 값이며 길이로 보간한다. 깊이는 서울교통공사 역사심도정보에서
 # 구한 지하 2~5층 역의 중앙값이며, 그 사이는 보간하고 더 깊으면 마지막 기울기로 늘린다
 underground_depths = [14.3, 20.5, 25.4, 31.1]
-underground = [51800, 66200, 91600, 116900]
+underground = [51800, 66200, 91600, 116900]          # 200m
+underground_short = [39800, 50600, 70000, 85300]     # 120m
+short_platform = 120.0          # underground_short 의 승강장 길이 (m)
 underground_building_per_m2 = 2.2   # 표 III-126
 # 지하 역사 연면적 (m2). [수서~광주] 모란역 8,109 m2 / 168m (표 IV-14) 를 200m 로 늘리면 9,650
 underground_area = 10000.0
 # 터널정거장(대단면 NATM). 깊은 곳에서 개착보다 싸면 이 값을 쓴다. [수서~광주] 모란역 168m 를 200m 로 환산
+# 다른 길이는 자료가 없어 개착 5층과 같은 비율로 바꾼다 [임시]
 cavern = 88600                  # 표 IV-7 환승통로, 대합실, 환기구 포함
 cavern_building = 7700          # 표 IV-14
 cavern_min_depth = 43.0         # 표 III-32 바깥 폭 26.7 (토피 1.0D) + 시공기면 위 높이 16.3
+max_depth = 60.0                # [임시] 승강장 최대 깊이 (m). 서울 지하철에서 가장 깊은 역은 55.8 (data/subway_depth.csv)
+depth_penalty = 5000            # 최대 깊이를 1m 넘을 때마다 벌점
 open_cut_depth = 8.0            # [임시] 터널이 아니어도 승강장이 이보다 깊으면 지하로 본다 (m)
 half_width = 15.0               # [임시] 정거장 부지 폭의 절반 (m). 이 안의 건물을 보상
 platform_length = 200.0         # 10량 기준 승강장 길이 (m)
-priced_platform = 200.0         # 위 정거장 단가의 기준 승강장 길이 (m). 길이에 비례해 조정
+priced_platform = 200.0         # 위 정거장 단가의 기준 승강장 길이 (m). 지상과 고가는 길이에 비례해 조정
 max_grade = 0.008               # 승강장 최대 기울기 (도시철도건설규칙 8 permil)
 curve_penalty = 20000           # 반경 min_curve_radius 미만 곡선에 놓인 승강장 1개소당 벌점
 min_curve_radius = 600.0        # 승강장을 둘 수 있는 최소 곡선반경 (m). 건설기준 규정 제22조

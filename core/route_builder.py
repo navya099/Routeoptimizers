@@ -56,7 +56,7 @@ class RouteBuilder:
         Returns:
             곡선이나 종곡선을 배치할 수 없거나 지정 정거장을 지나지 못하면 None
         """
-        alignment = self.build_alignment(ip_coords, radii, self.standard)
+        alignment = self.build_alignment(ip_coords, radii, self.standard, self.vias)
         if alignment is None:
             return None
 
@@ -151,10 +151,10 @@ class RouteBuilder:
         return tuple(ends)
 
     @staticmethod
-    def build_alignment(ip_coords, radii, standard: Standard) -> RailAlignment | None:
+    def build_alignment(ip_coords, radii, standard: Standard, vias=()) -> RailAlignment | None:
         """완화곡선과 캔트를 갖춘 평면선형. 곡선 배치가 불가능하면 None."""
         coords, radii = drop_straight_ips(ip_coords, radii)
-        adjusted, _ = fit_curves(coords, radii, standard)
+        adjusted, _ = fit_curves(coords, radii, standard, vias)
         if adjusted is None:
             return None
         try:

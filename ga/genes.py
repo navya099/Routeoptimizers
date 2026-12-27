@@ -14,7 +14,7 @@ import numpy as np
 from shapely import LineString
 
 from core.linestringprocessor import LineStringProcessor
-from core.curveadjuster import fit_curves, smallest_radius, turns
+from core.curveadjuster import fit_curves, radius_ranges
 from core.route_builder import drop_straight_ips, progress
 from core.standards import Standard
 from core.waypoints import PASS_TOLERANCE, locate, plan_progress, straight_room, thread
@@ -76,7 +76,7 @@ def fit_plan(genes: Genes, standard: Standard, vias=()) -> Genes | None:
     """
     ips, radii = genes.ips, genes.radii
     half = standard.costs.station.platform_length / 2
-    clearance = half + standard.spiral_length(standard.min_radius) + standard.min_element / 2
+    clearance = half + standard.spiral_length(standard.station_radius) + standard.min_element / 2
     tries = 0
     while True:
         if vias:
@@ -86,10 +86,10 @@ def fit_plan(genes: Genes, standard: Standard, vias=()) -> Genes | None:
             ips, radii = thread(ips, radii, vias, clearance, 1.5 * standard.min_radius)
         coords, radii = drop_straight_ips(ips, radii)
         room = straight_room(coords, vias, half)
-        flat = next((i for i, turn in enumerate(turns(coords))
-                     if smallest_radius(turn, standard) > MAX_RADIUS), None)
+        flat = next((i for i, r in enumerate(radius_ranges(coords, standard, vias))
+                     if r.lowest > MAX_RADIUS), None)
         fitted, blocking = ((None, flat) if flat is not None
-                            else fit_curves(coords, radii, standard, room))
+                            else fit_curves(coords, radii, standard, vias))
         if fitted is not None and vias and max(locate(coords, vias)[2]) > PASS_TOLERANCE:
             return None
         if fitted is not None or blocking is None:

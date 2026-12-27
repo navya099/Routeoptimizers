@@ -1,11 +1,12 @@
 # tests/test_curveadjuster.py
 import math
+from dataclasses import replace
 
 import pytest
 from myalignment.alignment import Alignment
 from myalignment.enum.spiraltype import SpiralType
 
-from core.curveadjuster import fit_curves, smallest_radius, tangent_length, turns
+from core.curveadjuster import fit_curves, radius_range, smallest_radius, tangent_length, turns
 from core.standards import class_names, load_standard
 
 STANDARDS = [load_standard(name) for name in class_names()]
@@ -60,3 +61,34 @@ def test_small_turn_needs_large_radius():
     r = smallest_radius(math.radians(1), express)
     assert r * math.radians(1) - express.spiral_length(r) >= express.min_element
     assert r > express.min_radius
+
+
+EXPRESS = load_standard("준고속철도")
+
+
+def test_tight_curve_only_when_needed_near_a_station():
+    """역 앞이고 큰 반경이 들어가지 않을 때만 최소곡선반경보다 급하다."""
+    roomy = [(0, 0), (3000, 0), (13000, 10000)]
+    assert fit_curves(roomy, [500.0], EXPRESS)[0] == [EXPRESS.min_radius]
+    cramped = [(0, 0), (1200, 0), (11200, 10000)]
+    (radius,), _ = fit_curves(cramped, [3000.0], EXPRESS)
+    assert EXPRESS.station_radius <= radius < EXPRESS.min_radius
+    assert fit_curves(cramped, [3000.0], replace(EXPRESS, station_radius=EXPRESS.min_radius)) == (None, 0)
+
+
+def test_tight_curve_at_designated_station():
+    coords = [(0, 0), (19300, 0), (20700, 1400), (40000, 1400)]
+    assert fit_curves(coords, [3000.0, 3000.0], EXPRESS)[0] is None
+    radii, _ = fit_curves(coords, [3000.0, 3000.0], EXPRESS, [(20000, 700)])
+    assert max(radii) < EXPRESS.min_radius
+
+
+@pytest.mark.parametrize("standard", STANDARDS, ids=lambda s: s.name)
+def test_radius_near_station_follows_train_speed(standard):
+    lows = [radius_range(math.radians(40), d, standard).lowest for d in range(0, 8000, 100)]
+    assert lows == sorted(lows) and lows[0] >= standard.station_radius
+    assert lows[-1] == smallest_radius(math.radians(40), standard)
+    for radius in {r for r in lows if standard.is_slow(r)}:
+        v = standard.speed_at(radius)
+        assert v <= standard.speed and standard.cant(radius) <= 110        # 서 있는 열차의 초과캔트
+        assert 11.8 * v ** 2 / radius - standard.cant(radius) <= standard.max_deficiency + 1e-6

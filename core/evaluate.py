@@ -14,6 +14,7 @@ from core.overlap import find_overlaps
 from core.route import Route
 from core.standards import LEGAL_GRADE, MIXED_GRADE, Standard, load_standard
 from core.stops import Stop, excess_depth, kind_heights, place_stops, structure_cost
+from core.waypoints import PASS_TOLERANCE
 from core.sections import (
     BRIDGE, EARTH, TUNNEL,
     is_box, river_excess, runs, section_costs, section_shortfalls, shortfall_prices,
@@ -148,10 +149,18 @@ class Evaluator:
 
     def _violates_limits(self, route: Route) -> bool:
         # 곡선이 없는 직선 노선은 위반이 아니다
-        if min(route.radii, default=math.inf) < self.standard.min_radius - 1e-6:
+        if any(self.standard.is_slow(c.radius) and not self._slow_allowed(route, c)
+               for c in route.curves):
             return True
         limits = self.standard.grade_limits([s for s, _ in route.pvis], route.curves)
         return any(abs(g) > limit + 1e-6 for (_, g), limit in zip(route.grades, limits))
+
+    def _slow_allowed(self, route: Route, curve) -> bool:
+        """급곡선이 정거장에 서는 열차가 충분히 느린 거리 안에 있는가."""
+        start, end = curve.bc_sta - curve.spiral, curve.ec_sta + curve.spiral
+        away = min(max(end - s, s - start) for s in (0.0, *route.via_stations, route.alignment.length))
+        return (curve.radius >= self.standard.station_radius - 1e-6
+                and away <= self.standard.slow_reach(curve.radius) + PASS_TOLERANCE)
 
     def _baseline(self, route: Route) -> float:
         km = route.direct_distance / 1000

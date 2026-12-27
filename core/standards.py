@@ -16,6 +16,7 @@ DEFAULT_CLASS = "도시철도"
 CANT_STEP = 10.0          # 설정캔트의 단위 (mm)
 MIN_VERTICAL_LENGTH = 20.0      # 종곡선 최소 길이 (m). 제11조 4항
 MIXED_GRADE = 0.025       # 여객화물혼용선의 최급기울기. 제10조 1항
+SLOW_CANT = 110.0         # 역 앞뒤 급곡선의 설정캔트 한도 (mm). 서 있는 열차도 초과캔트를 넘지 않는다. 제7조 2항
 LEGAL_GRADE = 0.035       # 여객전용선과 전기동차전용선의 최급기울기
 STATION_KINDS = ("지상", "고가", "지하")
 MIN_GRADE_LEVELS = 3      # 종단 탐색에서 최급기울기를 나눌 최소 단계 수
@@ -31,6 +32,8 @@ class Standard:
     name: str
     speed: float
     min_radius: float
+    station_radius: float
+    station_accel: float
     max_cant: float
     max_deficiency: float
     spiral_factor: float
@@ -45,6 +48,28 @@ class Standard:
     emu_only: bool = False
     slab: bool = False
 
+    def is_slow(self, radius: float) -> bool:
+        """역 앞뒤에서만 쓸 수 있는, 최소곡선반경보다 급한 곡선인가."""
+        return radius < self.min_radius - 1e-6
+
+    def speed_at(self, radius: float) -> float:
+        """곡선의 설계속도 (km/h). 급곡선은 캔트 한도에서 정해지는 제한속도."""
+        if not self.is_slow(radius):
+            return self.speed
+        return min(self.speed, math.sqrt(radius * (SLOW_CANT + self.max_deficiency) / 11.8))
+
+    def slow_reach(self, radius: float) -> float:
+        """
+        반경이 radius 인 급곡선을 둘 수 있는, 정거장에서의 거리 (m).
+
+        정거장에 서는 열차가 이 거리 안에서는 어차피 곡선의 제한속도보다 느리다.
+        """
+        return (self.speed_at(radius) / 3.6) ** 2 / (2 * self.station_accel)
+
+    def element_length(self, radius: float) -> float:
+        """직선과 원곡선의 최소 길이 (m). 급곡선은 제한속도에 맞춘다 (제9조)."""
+        return max(0.5 * self.speed_at(radius), 20.0) if self.is_slow(radius) else self.min_element
+
     def cant(self, radius: float) -> float:
         """
         설정캔트 (mm).
@@ -52,20 +77,25 @@ class Standard:
         균형캔트를 최대 설정캔트와 최대 부족캔트의 비로 나눈다. 최소곡선반경 이상이면
         둘 다 한도를 넘지 않는다.
         """
+        if self.is_slow(radius):
+            return SLOW_CANT
         balance = 11.8 * self.speed ** 2 / radius
         share = balance * self.max_cant / (self.max_cant + self.max_deficiency)
         return min(math.ceil(share / CANT_STEP - 1e-9) * CANT_STEP, self.max_cant)
 
     def deficiency(self, radius: float) -> float:
         """부족캔트 (mm). 설정캔트를 올림해 큰 반경에서는 음수(초과캔트)일 수 있다."""
-        return 11.8 * self.speed ** 2 / radius - self.cant(radius)
+        return 11.8 * self.speed_at(radius) ** 2 / radius - self.cant(radius)
 
     def spiral_length(self, radius: float) -> float:
         """완화곡선 길이 (m). 필요 없으면 0."""
         if radius >= self.spiral_below:
             return 0.0
-        length = max(self.spiral_factor * self.cant(radius),
-                     self.deficiency_factor * abs(self.deficiency(radius)))
+        by_cant, by_deficiency = self.spiral_factor, self.deficiency_factor
+        if self.is_slow(radius):
+            speed = self.speed_at(radius)
+            by_cant, by_deficiency = max(7.31 * speed / 1000, 0.6), 6.18 * speed / 1000
+        length = max(by_cant * self.cant(radius), by_deficiency * abs(self.deficiency(radius)))
         return math.ceil(length / 5 - 1e-9) * 5.0
 
     def vertical_length(self, grade_break: float) -> float:

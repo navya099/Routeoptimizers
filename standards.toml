@@ -4,6 +4,8 @@
 #       표에 없는 100km/h 는 각 조의 식으로 구했다.
 #
 # min_radius          최소 곡선반경 (m). 제6조
+# station_radius      역(시종점, 지정 정거장) 앞뒤에서 줄일 수 있는 반경 (m). 제6조 2항. min_radius 와 같으면 줄이지 않는다
+# station_accel       역 앞뒤의 가감속도 (m/s2). 급곡선을 둘 수 있는 거리를 정한다 [임시]
 # max_cant            최대 설정캔트 (mm). 제7조
 # max_deficiency      최대 부족캔트 (mm). 제7조
 # spiral_factor       캔트 변화량에 대한 배수 C1. 제8조 4항
@@ -23,6 +25,8 @@
 ["도시철도"]              # 콘크리트도상, 전동차 전용. 단가는 costs.toml 그대로
 speed = 100
 min_radius = 400.0
+station_radius = 250.0            # 전기동차전용선
+station_accel = 0.8
 max_cant = 180.0
 max_deficiency = 130.0
 spiral_factor = 0.731
@@ -43,6 +47,8 @@ viaduct_over_road = true        # 경전철, 지하철 고가 구간처럼 도�
 ["일반철도"]              # 자갈도상, 여객/화물 혼용
 speed = 150
 min_radius = 1100.0
+station_radius = 400.0            # 설계속도 120~150
+station_accel = 0.5
 max_cant = 160.0
 max_deficiency = 100.0
 spiral_factor = 1.1
@@ -75,6 +81,8 @@ communication = 3028            # 표 III-102 역당 전철(간선)
 ["준고속철도"]            # 콘크리트도상
 speed = 250
 min_radius = 2400.0
+station_radius = 400.0            # 200 초과는 "운영속도고려 조정". 제6조 1항의 하한을 쓴다
+station_accel = 0.5
 max_cant = 180.0
 max_deficiency = 130.0
 spiral_factor = 1.85
@@ -115,6 +123,8 @@ communication = 3028
 ["고속철도"]              # 콘크리트도상, 여객 전용
 speed = 350
 min_radius = 4700.0
+station_radius = 1000.0           # 고속철도전용선의 주본선, 부본선. 제6조 3항
+station_accel = 0.5
 max_cant = 180.0
 max_deficiency = 130.0
 spiral_factor = 2.55

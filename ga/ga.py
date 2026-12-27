@@ -72,7 +72,7 @@ class GeneticAlgorithm:
                 if failed >= MAX_TRIES:
                     raise OptionError(
                         f"지정한 정거장을 {self.standard.name} 최소곡선반경 "
-                        f"{self.standard.min_radius:,.0f} m 로 이을 수 없습니다. 정거장 위치를 옮기거나 "
+                        f"{self.standard.min_radius:,.0f} m (역 앞뒤 {self.standard.station_radius:,.0f} m) 로 이을 수 없습니다. 정거장 위치를 옮기거나 "
                         "줄이거나, 설계속도가 낮은 등급을 고르세요")
 
     def _random_genes(self) -> Genes | None:

@@ -229,3 +229,12 @@ def test_options_reach_the_route(monkeypatch):
 def test_only_passenger_lines_have_long_grade_limit():
     route = RouteBuilder(FakeDem(), 25, standard=load_standard("도시철도")).build(IPS, [500.0, 500.0])
     assert Evaluator(load_standard("도시철도")).evaluate(route).violations.get(LONG_GRADE, 0) == 0
+
+
+def test_main_line_ventilation_differs_from_metro():
+    """본선 환기구 간격과 단가는 도시철도와 간선철도가 다르다."""
+    metro = load_standard("도시철도").costs.tunnel
+    for name in ("일반철도", "준고속철도", "고속철도"):
+        t = load_standard(name).costs.tunnel
+        assert t.ventilation_spacing > metro.ventilation_spacing and t.ventilation > metro.ventilation
+        assert t.box == metro.box and t.natm_min_depth == metro.natm_min_depth

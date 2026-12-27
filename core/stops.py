@@ -107,12 +107,19 @@ def terminal_grounds(stations, ground, station) -> tuple[float, float]:
 
 
 def underground_cost(depth, station) -> np.ndarray:
-    """깊이별 지하정거장 공사비. 표의 범위를 넘으면 마지막 기울기로 늘린다."""
+    """
+    깊이별 지하정거장 공사비 (역사 건축 포함).
+
+    개착은 표의 범위를 넘으면 마지막 기울기로 늘린다. 터널정거장을 둘 수 있는 깊이에서는 둘 중 싼 쪽이다.
+    """
+    depth = np.asarray(depth, dtype=float)
     x, y = station.underground_depths, station.underground
     slope = (y[-1] - y[-2]) / (x[-1] - x[-2])
-    structure = np.interp(depth, x, y) + np.maximum(np.asarray(depth) - x[-1], 0.0) * slope
+    structure = np.interp(depth, x, y) + np.maximum(depth - x[-1], 0.0) * slope
     longer = station.platform_length / station.priced_platform
-    return longer * (structure + station.underground_area * station.underground_building_per_m2)
+    cut = structure + station.underground_area * station.underground_building_per_m2
+    cavern = station.cavern + station.cavern_building
+    return longer * np.where(depth >= station.cavern_min_depth, np.minimum(cut, cavern), cut)
 
 
 def stop_windows(length: float, station, fixed=()) -> list[tuple[float, float]]:

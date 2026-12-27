@@ -54,6 +54,18 @@ def test_underground_cost_by_depth():
         [51800, 51800, 59000, 116900, 116900 + 10 * slope])
 
 
+def test_deep_station_becomes_cavern():
+    """터널정거장은 토피가 나오는 깊이부터, 개착보다 쌀 때만 쓴다. 깊이에 따라 비싸지지 않는다."""
+    c = copy.deepcopy(COSTS.station)
+    cavern = c.cavern + c.cavern_building
+    shallow, *deep = underground_cost(np.array([42.9, 43.0, 80.0]), c)
+    assert shallow > cavern and deep == [cavern, cavern]
+    c.platform_length = c.priced_platform / 2
+    assert underground_cost(60.0, c) == cavern / 2
+    c.cavern = 1e9
+    assert underground_cost(43.0, c) == pytest.approx(underground_cost(42.99, c), rel=0.01)
+
+
 def test_deep_open_cut_is_underground():
     assert stops(-7.0)[1].kind == "지상" and stops(-10.0)[1].kind == "지하"
 

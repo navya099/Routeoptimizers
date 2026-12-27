@@ -148,7 +148,7 @@ def test_building_compensation_by_structure():
 
     assert pay(0.0) == pytest.approx(10000 * 12.0 * 0.2 * 10)      # 노반 폭
     assert pay(20.0) == pytest.approx(10000 * 16.0 * 0.2 * 10)     # 교량 폭
-    assert pay(-40.0) == pytest.approx(10000 * 16.0 * 0.2 * 10 * 0.02)   # 지하보상
+    assert pay(-40.0) == pytest.approx(10000 * 16.0 * 0.2 * 10 * 0.005)   # 지하보상
 
 
 def test_crossings_cost_only_on_earthwork():

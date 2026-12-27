@@ -51,6 +51,11 @@ vertical_radius = 8000.0
 min_break = 0.004
 vip_spacing = 500.0
 
+["일반철도".costs.tunnel]
+# [수서~광주] 본선 환기구 2개소 / NATM 13.1km (표 III-12). 2014년 예비타당성조사도 2개소. 표 IV-10 19006 / 1.205
+ventilation_spacing = 5000.0
+ventilation = 15800             # 기계실, 급전구분소 공간 포함
+
 ["일반철도".costs.track]
 rail = 2010             # 표 III-83 복선전철 일반부
 electric = 2960         # 전차선 200km/h 이하 920(표 III-94) + 전력 894(III-96) + 송전 325(III-90), 변전 823(III-92) 은 40km 환산
@@ -78,6 +83,11 @@ vertical_radius = 22000.0
 min_break = 0.001
 slab = true
 vip_spacing = 1000.0
+
+["준고속철도".costs.tunnel]
+# [수서~광주] 일반철도와 같음
+ventilation_spacing = 5000.0
+ventilation = 15800             # 기계실, 급전구분소 공간 포함
 
 ["준고속철도".costs.track]
 rail = 2370             # 표 III-84 콘크리트도상 1.185 백만원/m x 2
@@ -113,6 +123,11 @@ vertical_radius = 40000.0
 min_break = 0.001
 slab = true
 vip_spacing = 1500.0
+
+["고속철도".costs.tunnel]
+# [수서~광주] 일반철도와 같음
+ventilation_spacing = 5000.0
+ventilation = 15800             # 기계실, 급전구분소 공간 포함
 
 ["고속철도".costs.track]
 rail = 2370

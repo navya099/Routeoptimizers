@@ -35,6 +35,19 @@ def test_grade_limit_keeps_ends(max_grade):
         assert e[0] == pytest.approx(105) and e[-1] == pytest.approx(105)
 
 
+def test_terminals_are_level():
+    s, e = create_profile(STATIONS, FLAT, [700, 3000, 9000], [60.0, 60.0, 160.0],
+                          terminal_grade=0.008)
+    assert s.tolist() == [0, 500, 3000, 9000, 9500, 10000]
+    g = np.abs(grades(s, e))
+    assert max(g[0], g[-1]) <= 0.008 and g.max() <= 0.035
+    assert e[0] == pytest.approx(105) and e[-1] == pytest.approx(105)
+    # 다시 고쳐도 그대로다 (유전자에 되돌려도 흔들리지 않음)
+    s2, e2 = create_profile(STATIONS, FLAT, s[1:-1], e[1:-1], end_elevations=(e[0], e[-1]),
+                            terminal_grade=0.008)
+    np.testing.assert_allclose((s2, e2), (s, e))
+
+
 def test_valid_profile_is_unchanged():
     s, e = np.array([0, 1000, 2000.0]), np.array([0, 30, 10.0])
     np.testing.assert_allclose(limit_grade(s, e, 0.035), e)

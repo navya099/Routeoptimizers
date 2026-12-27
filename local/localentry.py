@@ -21,6 +21,7 @@ from gis.site import SiteMap
 from out.excel_report import export_excel_report
 from out.out_ga import feasible_top, format_top10
 from visual.visualgraphic import visualize_routes_with_button
+from xref.srtm30 import SrtmDEM30
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +53,7 @@ def load_site(start, end) -> SiteMap | None:
     if pbf is None:
         logger.warning("ROUTEOPT_OSM_PBF 미지정: 하천, 도로, 건물을 고려하지 않습니다")
         return None
-    return SiteMap.around(pbf, start, end)
+    return SiteMap.around(pbf, start, end, SrtmDEM30())
 
 
 # ------------------------------------------------------------------

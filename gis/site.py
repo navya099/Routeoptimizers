@@ -13,9 +13,11 @@ from rasterio.features import rasterize
 from rasterio.transform import from_origin
 from scipy.ndimage import distance_transform_edt
 
+from core.costs import load_costs
 from core.sections import OFFSETS, SiteSamples
 from gis import osm
 from gis.crossings import crossing_points
+from gis.underground import UndergroundMap
 from xref.utils.coordinate_utils import convert_coordinates
 
 logger = logging.getLogger(__name__)
@@ -28,10 +30,11 @@ _BUILDING, _ASSUMED, _WATER, _RESTRICTED, _ROAD = 1, 2, 4, 8, 16
 
 
 class SiteMap:
-    def __init__(self, layers: osm.OsmLayers, bounds):
+    def __init__(self, layers: osm.OsmLayers, bounds, dem, costs=None):
         """
         Args:
             bounds: 분석 범위 (min_x, min_y, max_x, max_y), EPSG:5186
+            dem: 기존 지하시설의 높이 추정에 쓴다
         """
         self.layers = layers
         west, south, east, north = bounds
@@ -39,13 +42,13 @@ class SiteMap:
         self.shape = (math.ceil((north - south) / CELL), math.ceil((east - west) / CELL))
 
         roads = layers[osm.ROAD]
-        surface = ~np.array(roads.underground, dtype=bool)
+        surface = ~roads.underground
         water = layers[osm.WATER]
         self.grid = np.zeros(self.shape, np.uint8)
         for bit, geometries in (
             (_BUILDING, layers[osm.BUILDING].geometries),
             (_ASSUMED, _sparse_builtup(layers)),
-            (_WATER, water.geometries[~np.array(water.underground, dtype=bool)]),
+            (_WATER, water.geometries[~water.underground]),
             (_RESTRICTED, layers[osm.PROTECTED].geometries),
             (_ROAD, shapely.buffer(roads.geometries[surface], ROAD_HALF_WIDTH, quad_segs=2)),
         ):
@@ -57,8 +60,11 @@ class SiteMap:
         self.bank = distance_transform_edt(
             self.grid & _WATER, sampling=CELL).astype(np.float32)
 
+        self.underground = UndergroundMap(
+            layers, dem, (costs or load_costs()).underground, west, north, self.shape, CELL)
+
     @classmethod
-    def around(cls, pbf, start, end) -> "SiteMap":
+    def around(cls, pbf, start, end, dem) -> "SiteMap":
         """시종점 (위도, 경도) 주변. 후보 노선이 벗어날 수 있는 폭만큼 여유를 둔다."""
         pts = np.array(convert_coordinates([(p[1], p[0]) for p in (start, end)], 4326, 5186))
         margin = max(3000.0, 0.35 * math.dist(*pts))
@@ -67,7 +73,7 @@ class SiteMap:
         corners = np.array(convert_coordinates(
             [(west, south), (west, north), (east, south), (east, north)], 5186, 4326))
         layers = osm.load_layers(pbf, (*corners.min(axis=0), *corners.max(axis=0)))
-        return cls(layers, (west, south, east, north))
+        return cls(layers, (west, south, east, north), dem)
 
     def sample(self, tm_coords, assumed_coverage: float) -> SiteSamples:
         """측점 사이 구간별 현장 조건."""
@@ -88,6 +94,7 @@ class SiteMap:
         flags = np.where(inside, self.grid[row, col], _RESTRICTED)
         middle = len(OFFSETS) // 2
         on_line = flags[:, :, middle]
+        low, high = self.underground.lookup(row[:, :, middle], col[:, :, middle])
         building = np.where(flags & _BUILDING, 1.0,
                             np.where(flags & _ASSUMED, assumed_coverage, 0.0))
         return SiteSamples(
@@ -95,6 +102,7 @@ class SiteMap:
             restricted=((on_line & _RESTRICTED) > 0).mean(axis=1),
             bank=self.bank[row[:, :, middle], col[:, :, middle]].max(axis=1),
             road=((on_line & _ROAD) > 0).mean(axis=1),
+            existing_low=low.min(axis=1), existing_high=high.max(axis=1),
             building=building.mean(axis=1),
         )
 

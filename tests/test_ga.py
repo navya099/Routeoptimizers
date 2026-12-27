@@ -85,7 +85,8 @@ class TestGeneticAlgorithm(unittest.TestCase):
         cand = ga.population[0]
         self.assertIsNone(cand.genes.vips)
         ga.evaluate_candidate(cand)
-        self.assertEqual(len(cand.genes.vips), len(cand.route.pvis) - 2)
+        self.assertEqual(len(cand.genes.vips), len(cand.route.pvis))
+        self.assertEqual((cand.genes.vips[0][0], cand.genes.vips[-1][0]), (0, 1))
         again = Candidate(cand.genes)
         ga.evaluate_candidate(again)
         np.testing.assert_allclose(again.route.design_elevs, cand.route.design_elevs, atol=1e-6)

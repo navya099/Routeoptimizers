@@ -20,7 +20,7 @@ import shapely
 
 logger = logging.getLogger(__name__)
 
-CACHE_VERSION = 1
+CACHE_VERSION = 3
 CACHE_GRID = 0.1    # 도. 캐시 범위를 이 격자에 맞춰 넓혀 시종점을 조금 옮겨도 재사용
 
 # 레이어 이름
@@ -78,13 +78,19 @@ def classify_area(tags) -> tuple[str, str] | None:
     return None
 
 
+def is_underground(tags) -> bool:
+    # 건물 밑 통로와 피암터널은 지상 시설이다
+    return tags.get("tunnel", "no") not in (
+        "no", "building_passage", "avalanche_protector", "covered")
+
+
 @dataclass
 class Layer:
     """같은 인덱스가 같은 객체를 가리키는 도형/속성 묶음. 좌표는 EPSG:5186 (m)."""
     geometries: np.ndarray
     classes: list[str] = field(default_factory=list)
     names: list[str] = field(default_factory=list)
-    underground: list[bool] = field(default_factory=list)
+    underground: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=bool))
 
     def __len__(self):
         return len(self.geometries)
@@ -188,9 +194,8 @@ def _extract(pbf: Path, bounds) -> dict[str, list[tuple]]:
             broken += 1     # 좌표가 빠진 객체 (잘라낸 pbf 의 경계 등)
             continue
         layer, cls = kind
-        underground = obj.tags.get("tunnel", "no") != "no"
         out.setdefault(layer, []).append(
-            (geometry, cls, obj.tags.get("name", ""), underground)
+            (geometry, cls, obj.tags.get("name", ""), is_underground(obj.tags))
         )
     if broken:
         logger.warning("도형을 만들 수 없는 OSM 객체 %d개를 건너뛰었습니다", broken)
@@ -230,6 +235,7 @@ def _decode(raw: dict[str, list[tuple]]) -> OsmLayers:
         invalid = ~shapely.is_valid(geoms)
         geoms[invalid] = shapely.make_valid(geoms[invalid])
         layers[name] = Layer(
-            geoms, [r[1] for r in rows], [r[2] for r in rows], [r[3] for r in rows]
+            geoms, [r[1] for r in rows], [r[2] for r in rows],
+            np.array([r[3] for r in rows], dtype=bool)
         )
     return layers

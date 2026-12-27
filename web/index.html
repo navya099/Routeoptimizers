@@ -29,8 +29,9 @@ let end = null;
 let startMarker = null;
 let endMarker = null;
 let polylines = [];
-const crossingLayer = L.layerGroup().addTo(map);   // 선택한 노선의 횡단 지점
-const CROSSING_COLORS = {'하천/호수':'deepskyblue', '하천':'deepskyblue', '도로':'gold', '철도':'dimgray'};
+const crossingLayer = L.layerGroup().addTo(map);   // 선택한 노선의 횡단 지점과 정거장
+const CROSSING_COLORS = {'하천/호수':'deepskyblue', '하천':'deepskyblue', '도로':'gold', '철도':'dimgray',
+    '지하도로':'orange', '지하철도':'purple'};
 let profileChart = null;
 let alignmentData = []; // 전역 저장
 
@@ -118,15 +119,30 @@ function gisSummary(gis){
             저촉 건물: ${gis.building_count} (${gis.building_area.toFixed(0)} m²) <br>`;
 }
 
+function gapText(c){
+    if(c.gap == null) return '';
+    return `<br>기존 시설보다 ${Math.abs(c.gap).toFixed(1)} m ${c.gap > 0 ? '위' : '아래'} (추정)`;
+}
+
+function showStops(stops){
+    stops.forEach(s => {
+        L.circleMarker([s.lat, s.lon], {
+            radius:10, color:'black', weight:3, fillColor:'white', fillOpacity:1
+        }).bindPopup(`정거장 ${s.name} (${s.kind})<br>
+            STA ${s.station.toFixed(0)} m<br>
+            계획고-지반고 ${s.height.toFixed(1)} m<br>
+            ${Math.round(s.cost / 100).toLocaleString()} 억원`).addTo(crossingLayer);
+    });
+}
+
 function showCrossings(gis){
-    crossingLayer.clearLayers();
     if(!gis) return;
     gis.crossings.forEach(c => {
         L.circleMarker([c.lat, c.lon], {
             radius:6, color:'black', weight:1, fillColor:CROSSING_COLORS[c.kind] || 'gray', fillOpacity:1
         }).bindPopup(`${c.kind} ${esc(c.name || c.cls)}<br>
             STA ${c.station.toFixed(0)} m, 폭 ${c.length.toFixed(0)} m<br>
-            ${c.structure}, 계획고-지반고 ${c.height.toFixed(1)} m`).addTo(crossingLayer);
+            ${c.structure}, 계획고-지반고 ${c.height.toFixed(1)} m${gapText(c)}`).addTo(crossingLayer);
     });
 }
 
@@ -187,7 +203,7 @@ document.getElementById('computeBtn').addEventListener('click', async function()
                 ${gisSummary(a.gis)}
                 <button onclick='showProfileByIndex(${idx})'>View Profile</button>
             `);
-        poly.on('click', () => showCrossings(a.gis));
+        poly.on('click', () => { crossingLayer.clearLayers(); showCrossings(a.gis); showStops(a.정거장목록); });
         polylines.push(poly);
     });
 });

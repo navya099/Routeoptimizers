@@ -19,6 +19,9 @@ from xref.utils.coordinate_utils import convert_coordinates
 logger = logging.getLogger(__name__)
 
 
+MAX_TERMINAL_HEIGHT = 15.0    # 시종점 최대 높이 (m)
+
+
 class RouteBuilder:
     def __init__(self, dem=None, chain: float = 25, site=None, costs=None):
         """
@@ -36,7 +39,7 @@ class RouteBuilder:
         Args:
             ip_coords: BP, IP..., EP 의 TM 좌표
             radii: 중간 IP 별 희망 반경 (겹치면 줄어든다)
-            vips: (진행도, 계획고) 목록. 생략하면 지반을 따른다
+            vips: (진행도, 계획고) 목록. 진행도 0 과 1 은 시종점. 생략하면 지반을 따른다
         Returns:
             곡선을 배치할 수 없는 IP 배열이면 None
         """
@@ -52,12 +55,16 @@ class RouteBuilder:
 
         if vips is None:
             vip_stations, vip_elevs = ground_vip_stations(stations[-1]), None
+            ends = (np.nan, np.nan)
         else:
             # 노선이 잠시 되돌아가는 곳에서도 진행도가 줄지 않게 한다
             along = np.maximum.accumulate(progress(tm_coords, ip_coords[0], ip_coords[-1]))
             where, vip_elevs = np.array(vips, dtype=float).reshape(-1, 2).T
             vip_stations = np.interp(where, along, stations)
-        vip_stations, vip_elevs = create_profile(stations, ground, vip_stations, vip_elevs)
+            ends = self._terminal_elevations(where, vip_elevs, ground)
+        vip_stations, vip_elevs = create_profile(
+            stations, ground, vip_stations, vip_elevs, end_elevations=ends,
+            terminal_grade=self.costs.station.max_grade)
         design = np.interp(stations, vip_stations, vip_elevs).tolist()
 
         if self.site is None:
@@ -82,6 +89,18 @@ class RouteBuilder:
             ground_elevs=ground, design_elevs=design,
             sections=sections, crossings=crossings,
         )
+
+    def _terminal_elevations(self, where, elevations, ground) -> tuple[float, float]:
+        """시종점 계획고 (진행도 0 과 1 의 VIP). 정하지 않았으면 nan."""
+        c = self.costs.station
+        ends = []
+        for at_end, g in ((where <= 0, ground[0]), (where >= 1, ground[-1])):
+            if not c.underground_terminals or not at_end.any():
+                ends.append(np.nan)
+            else:
+                ends.append(float(np.clip(
+                    elevations[at_end][0], g - c.max_terminal_depth, g + MAX_TERMINAL_HEIGHT)))
+        return tuple(ends)
 
     @staticmethod
     def build_alignment(ip_coords, radii) -> Alignment | None:

@@ -3,6 +3,7 @@
 from bisect import bisect_right
 from dataclasses import dataclass, field, replace
 
+import numpy as np
 from myalignment.alignment import Alignment
 from myalignment.enitity.arc_entity import ArcEntity
 from myalignment.profile import Profile, ProfileType
@@ -48,9 +49,18 @@ class Route:
                                      name="EG", profile_type=ProfileType.EG)
         return replace(self.alignment, profiles=(ground, *self.alignment.profiles))
 
-    def section_kind_at(self, station: float) -> int:
+    def wgs_at(self, station: float) -> tuple[float, float]:
+        """측점의 (경도, 위도)."""
+        lon, lat = (float(np.interp(station, self.stations, v)) for v in zip(*self.wgs_coords))
+        return lon, lat
+
+    def section_index(self, station: float) -> int:
+        """측점이 속한 구간."""
         i = bisect_right(self.stations, station) - 1
-        return int(self.sections.kind[min(max(i, 0), len(self.sections.kind) - 1)])
+        return min(max(i, 0), len(self.sections.kind) - 1)
+
+    def section_kind_at(self, station: float) -> int:
+        return int(self.sections.kind[self.section_index(station)])
 
     @property
     def curves(self) -> list[Curve]:

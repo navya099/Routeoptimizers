@@ -16,7 +16,8 @@ import folium
 logger = logging.getLogger(__name__)
 
 _COLORS = ["red", "blue", "green", "orange", "purple", "darkred", "cadetblue"]
-_CROSSING_COLORS = {"하천/호수": "deepskyblue", "하천": "deepskyblue", "도로": "gold", "철도": "dimgray"}
+_CROSSING_COLORS = {"하천/호수": "deepskyblue", "하천": "deepskyblue", "도로": "gold", "철도": "dimgray",
+                    "지하도로": "orange", "지하철도": "purple"}
 _PROFILE_JS = Path(__file__).parent / "script" / "profile.js"
 
 
@@ -127,6 +128,7 @@ def visualize_routes_with_button(alignments, start, end, top_n=5, map_file="map.
                 ).add_to(route_group)
 
         _add_crossings(route_group, alignment.get("gis"))
+        _add_stops(route_group, alignment.get("정거장목록"))
         route_group.add_to(m)
 
     folium.Marker(location=start, popup="Start",
@@ -165,7 +167,24 @@ def _add_crossings(group, gis) -> None:
             fill=True, fill_color=_CROSSING_COLORS.get(c["kind"], "gray"), fill_opacity=1,
             popup=folium.Popup(
                 f"{c['kind']} {label}<br>STA {c['station']:.0f} m, 폭 {c['length']:.0f} m<br>"
-                f"{c['structure']}, 계획고-지반고 {c['height']:.1f} m", max_width=250),
+                f"{c['structure']}, 계획고-지반고 {c['height']:.1f} m{_gap_text(c)}", max_width=250),
+        ).add_to(group)
+
+
+def _gap_text(crossing) -> str:
+    gap = crossing.get("gap")
+    return "" if gap is None else f"<br>기존 시설보다 {abs(gap):.1f} m {'위' if gap > 0 else '아래'} (추정)"
+
+
+def _add_stops(group, stops) -> None:
+    """정거장 표시."""
+    for s in stops or []:
+        folium.CircleMarker(
+            location=[s["lat"], s["lon"]], radius=10, color="black", weight=3,
+            fill=True, fill_color="white", fill_opacity=1,
+            popup=folium.Popup(
+                f"정거장 {s['name']} ({s['kind']})<br>STA {s['station']:.0f} m<br>"
+                f"계획고-지반고 {s['height']:.1f} m<br>{_fmt_eok(s['cost'])}", max_width=250),
         ).add_to(group)
 
 

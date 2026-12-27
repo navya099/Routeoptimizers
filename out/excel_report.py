@@ -36,21 +36,30 @@ def export_excel_report(top10, save_file):
         pd.DataFrame([
             {"ID": e["ID"], **e["사업비내역"], "총사업비": e["공사비"]} for e in top10
         ]).to_excel(writer, sheet_name="사업비(백만원)", index=False)
+        _stop_sheet(top10).to_excel(writer, sheet_name="정거장", index=False)
         if analyzed:
             _crossing_sheet(analyzed).to_excel(writer, sheet_name="횡단", index=False)
             _encroachment_sheet(analyzed).to_excel(writer, sheet_name="통과구간", index=False)
     print("Excel 저장 완료 GA!")
 
 
+def _stop_sheet(entries) -> pd.DataFrame:
+    columns = {"name": "이름", "station": "측점", "kind": "형식", "height": "계획고-지반고",
+               "cost": "공사비(백만원)", "lat": "위도", "lon": "경도"}
+    rows = [{"ID": e["ID"], **s} for e in entries for s in e["정거장목록"]]
+    return pd.DataFrame(rows, columns=["ID", *columns]).rename(columns=columns).round(
+        {"측점": 1, "계획고-지반고": 1, "위도": 6, "경도": 6})
+
+
 def _crossing_sheet(entries) -> pd.DataFrame:
     columns = {
         "kind": "종류", "cls": "등급", "name": "이름", "station": "측점",
         "length": "횡단폭", "structure": "노선형식", "height": "계획고-지반고",
-        "lat": "위도", "lon": "경도",
+        "gap": "기존지하시설과 높이차", "lat": "위도", "lon": "경도",
     }
     rows = [{"ID": e["ID"], **c} for e in entries for c in e["gis"]["crossings"]]
     return pd.DataFrame(rows, columns=["ID", *columns]).rename(columns=columns).round(
-        {"측점": 1, "횡단폭": 1, "계획고-지반고": 1, "위도": 6, "경도": 6})
+        {"측점": 1, "횡단폭": 1, "계획고-지반고": 1, "기존지하시설과 높이차": 1, "위도": 6, "경도": 6})
 
 
 def _encroachment_sheet(entries) -> pd.DataFrame:

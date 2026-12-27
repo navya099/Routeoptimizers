@@ -10,9 +10,38 @@ electric = 461
 signal = 601
 communication = 466
 
-[per_station]           # 정거장 개소당
-cost = 63973
-count = 3
+[station]               # 정거장 개소당
+count = 3               # 시종점 포함. 중간 정거장은 등간격 위치 주변의 유리한 곳에 둔다
+cost = 63973            # 지상
+elevated_extra = 20000      # [임시] 고가 추가
+underground_extra = 60000   # [임시] 지하 추가
+open_cut_depth = 8.0        # [임시] 터널이 아니어도 승강장이 이보다 깊으면 지하로 본다 (m)
+per_depth_m = 1500          # [임시] 지하 깊이 1m 당
+half_width = 15.0           # [임시] 정거장 부지 폭의 절반 (m). 이 안의 건물을 보상
+platform_length = 200.0     # [임시] 승강장 길이 (m)
+max_grade = 0.008           # 승강장 최대 기울기 (도시철도건설규칙 8 permil)
+grade_penalty = 1000        # 초과 1 permil 당 벌점
+search_ratio = 0.25         # 중간 정거장을 옮길 수 있는 범위 / 정거장 간격
+underground_terminals = true    # false 면 시종점을 지상(지반 + 5m)에 고정
+max_terminal_depth = 40.0       # [임시] 시종점 최대 깊이 (m)
+
+[underground]           # 기존 지하시설 심도 추정. OSM 에는 심도가 없어 노선 평균으로 본다
+rail_depth = 20.0       # [임시] 아래 표에 없는 철도/지하철
+road_depth = 8.0        # [임시] 지하차도, 도로터널
+clearance = 12.0        # [임시] 새 노선 계획고와 기존 시설의 최소 높이차 (m)
+free_depth = 3.0        # 이보다 얕은 노선은 지상으로 보고 검사하지 않는다 (m)
+penalty = 300.0         # 1m 당 (높이차가 0 일 때. 이격이 커질수록 준다)
+
+[underground.line_depth]    # 이름에 이 문자열이 든 노선의 평균 심도 (m)
+"서울지하철 1호선" = 13.7     # 1~4호선 평균 13.7m, 5~8호선 평균 22.6m (2008년 논문)
+"서울지하철 2호선" = 13.7
+"서울지하철 3호선" = 13.7
+"서울지하철 4호선" = 13.7
+"서울지하철 5호선" = 22.6
+"서울지하철 6호선" = 22.6
+"서울지하철 7호선" = 22.6
+"서울지하철 8호선" = 22.6
+"수도권광역급행철도" = 45.0   # [임시] GTX
 
 [earthwork]             # 기준 높이를 넘는 깎기/쌓기의 추가 비용
 free_height = 10.0      # [임시] 이 높이(m)까지는 per_km.earthwork 에 포함된 것으로 본다

@@ -115,12 +115,13 @@ def test_following_a_river_is_penalised():
 
 def test_building_compensation_by_structure():
     def pay(height):
-        return evaluate(height, site(building=np.full((N, len(OFFSETS)), 0.2))).breakdown["건물보상"]
+        r = evaluate(height, site(building=np.full((N, len(OFFSETS)), 0.2)))
+        return r.breakdown["건물보상"] - sum(s.compensation for s in r.stops)    # 정거장 부지 제외
 
     assert pay(0.0) == pytest.approx(10000 * 11.0 * 0.2 * 10)      # 노반 폭
     assert pay(20.0) == pytest.approx(10000 * 16.0 * 0.2 * 10)     # 교량 폭
     assert pay(-15.0) == pytest.approx(10000 * 16.0 * 0.2 * 10 * 0.3)   # 얕은 터널
-    assert pay(-40.0) == 0
+    assert pay(-40.0) == pytest.approx(0)
 
 
 def test_crossings_cost_only_on_earthwork():
@@ -135,6 +136,33 @@ def test_road_and_restricted():
     assert r.violations == {"보호구역/범위 밖 지상 통과": 300}
     # 터널로 지나면 위반이 아니다
     assert evaluate(-40.0, site(restricted=where(20, 23))).violations == {}
+
+
+def tube(start, end, elevation):
+    """기존 지하시설이 있는 구간."""
+    low, high = np.full(N, np.inf), np.full(N, -np.inf)
+    low[start:end] = high[start:end] = elevation
+    return site(existing_low=low, existing_high=high)
+
+
+def test_existing_tunnel_needs_clearance():
+    """계획고 10m 고정. 지반은 높이(-30)에 따라 40m."""
+    near, touching = evaluate(-30.0, tube(40, 42, 16.0)), evaluate(-30.0, tube(40, 42, 10.0))
+    assert near.violations == touching.violations == {"기존 지하시설 저촉": 200}
+    assert touching.fitness < near.fitness
+    for elevation in (-5.0, 25.0):      # 충분히 아래/위로 비켜 지난다
+        assert evaluate(-30.0, tube(40, 42, elevation)).violations == {}
+
+
+def test_surface_route_ignores_existing_tunnel():
+    assert evaluate(0.0, tube(40, 42, 5.0)).violations == {}
+
+
+def test_existing_gap_uses_nearest_facility():
+    low, high = np.full(N, np.inf), np.full(N, -np.inf)
+    low[5], high[5] = -40.0, 12.0       # 두 시설이 겹친 곳
+    gap = make_route(-30.0, site(existing_low=low, existing_high=high)).sections.existing_gap()
+    assert gap[5] == -2 and np.isinf(gap[4])
 
 
 def test_costs_file_can_be_replaced(tmp_path, monkeypatch):

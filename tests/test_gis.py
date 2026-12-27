@@ -7,14 +7,17 @@ import osmium
 import pyproj
 import pytest
 from osmium.osm import mutable as m
+from shapely import LineString
 
 from core.costs import load_costs
 from core.route_builder import RouteBuilder
 from gis import osm
 from gis.crossings import _merge, analyze_route
 from gis.site import SiteMap
+from gis.underground import UndergroundMap
 
 X0, Y0 = 200000, 550000      # 노선 시점. 동쪽으로 10km 직선
+TO_TM = pyproj.Transformer.from_crs(4326, 5186, always_xy=True).transform
 TO_WGS = pyproj.Transformer.from_crs(5186, 4326, always_xy=True).transform
 
 
@@ -110,6 +113,7 @@ def test_crossings(result):
         ("하천", "실개천", 2000, 0),
         ("도로", "고속도로", 3015, 30),       # 상하행은 하나로, 곁의 램프는 흡수
         ("도로", "", 3400, 0),
+        ("지하도로", "지하차도", 3500, 0),
         ("철도", "경부선", 6000, 0),
     ]
 
@@ -120,6 +124,15 @@ def test_crossing_structure_and_position(result):
     assert rail.structure == "터널" and rail.height < -40
     assert (rail.lon, rail.lat) == pytest.approx(TO_WGS(X0 + 6000, Y0), abs=1e-5)
     assert gis.crossings[1].structure == "토공"
+
+
+def test_gap_to_existing_underpass(layers):
+    """지반 50m, 지하차도 추정 깊이 8m."""
+    site = SiteMap(layers, (X0 - 500, Y0 - 1000, X0 + 10500, Y0 + 1000), LevelDem())
+    route = RouteBuilder(FlatDem(), 50, site).build(
+        [(X0, Y0), (X0 + 10000, Y0)], [], [(0.2, 20.0), (0.5, 20.0)])
+    [c] = [c for c in analyze_route(route, layers).crossings if c.kind == "지하도로"]
+    assert c.gap == pytest.approx(20 - 42, abs=0.1)
 
 
 def test_encroachments(result):
@@ -181,10 +194,60 @@ def test_merge_keeps_different_names_apart():
     assert _merge(spans, 60, same_name=True) == [(0, 20, "primary", "a"), (10, 10, "primary", "b")]
 
 
+class LevelDem:
+    def get_elevations(self, coords):
+        return [50.0] * len(coords)
+
+
+class TestUndergroundMap:
+    """지하시설 높이 추정. 격자 원점 (0, 1000), 셀 10m."""
+    DEPTHS = load_costs().underground
+
+    class HillDem:
+        """x=500 에서 300m 높은 산. 갱구(x=0, 1000)는 50m."""
+        def get_elevations(self, coords):
+            x = np.array(TO_TM(*zip(*coords))[0])
+            return (50 + 300 * np.clip(1 - np.abs(x - 500) / 400, 0, 1)).tolist()
+
+    def build(self, dem, kind, *ways, underground=True):
+        """ways: (이름, 좌표)."""
+        names, lines = zip(*ways)
+        layer = osm.Layer(np.array([LineString(p) for p in lines]), ["x"] * len(ways),
+                          list(names), np.full(len(ways), underground))
+        layers = osm.OsmLayers({kind: layer})
+        return UndergroundMap(layers, dem, self.DEPTHS, 0, 1000, (100, 100), 10)
+
+    def test_depth_by_line(self):
+        m_ = self.build(LevelDem(), osm.RAIL, ("서울지하철 5호선", [(0, 500), (1000, 500)]),
+                        ("이름 모를 선", [(500, 0), (500, 1000)]))
+        low, high = m_.lookup(np.array([50, 10, 50, 10]), np.array([10, 50, 50, 10]))
+        assert low[:3] == pytest.approx([27.4, 30, 27.4], abs=0.01)
+        assert high[:3] == pytest.approx([27.4, 30, 30], abs=0.01)    # 교차 지점은 둘 다
+        assert np.isinf(low[3]) and np.isinf(high[3])                 # 시설 없음
+
+    def test_surface_facility_is_not_included(self):
+        m_ = self.build(LevelDem(), osm.RAIL, ("a", [(0, 500), (1000, 500)]), underground=False)
+        assert len(m_.cells) == 0
+        assert np.isinf(m_.lookup(np.array([50]), np.array([10]))[0]).all()
+
+    def test_mountain_tunnel_stays_between_portals(self):
+        """두 조각으로 나뉜 산악 도로터널은 산 높이를 따라 올라가지 않는다."""
+        m_ = self.build(self.HillDem(), osm.ROAD, ("터널", [(0, 500), (450, 500)]),
+                        ("터널", [(450, 500), (1000, 500)]))
+        _, high = m_.lookup(np.full(3, 50), np.array([10, 50, 90]))
+        assert high.max() <= 51
+
+
+@pytest.mark.parametrize("tunnel, expected", [
+    (None, False), ("no", False), ("yes", True), ("building_passage", False)])
+def test_is_underground(tunnel, expected):
+    assert osm.is_underground({"tunnel": tunnel} if tunnel else {}) is expected
+
+
 class TestSiteMap:
     @pytest.fixture
     def samples(self, layers):
-        site = SiteMap(layers, (X0 - 500, Y0 - 1000, X0 + 9900, Y0 + 1000))
+        site = SiteMap(layers, (X0 - 500, Y0 - 1000, X0 + 9900, Y0 + 1000), LevelDem())
         xy = [(X0 + x, Y0 + 5) for x in range(0, 10001, 50)]
         return site, site.sample(xy, assumed_coverage=0.2), xy
 
@@ -218,7 +281,7 @@ class TestSiteMap:
     def test_crossings(self, samples):
         site, _, xy = samples
         got = sorted((round(sta), cls) for sta, cls in site.crossings(xy))
-        # 수면이 있는 한강 중심선은 제외
+        # 지하차도와 수면이 있는 한강 중심선은 제외
         assert got == [(2000, "waterway"), (3015, "motorway"), (3400, "trunk"), (6000, "rail")]
 
     def test_every_crossing_class_has_a_price(self):
@@ -227,5 +290,5 @@ class TestSiteMap:
 
 
 def test_site_map_without_objects():
-    s = SiteMap(osm.OsmLayers(), (0, 0, 1000, 1000)).sample([(100, 500), (200, 500)], 0.2)
+    s = SiteMap(osm.OsmLayers(), (0, 0, 1000, 1000), LevelDem()).sample([(100, 500), (200, 500)], 0.2)
     assert not s.water.any() and s.building.sum() == 0 and s.restricted.sum() == 0

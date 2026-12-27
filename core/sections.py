@@ -30,10 +30,15 @@ class SiteSamples:
     bank: np.ndarray         # 수면 위 구간 중심에서 가장 가까운 물가까지 거리 (m)
     road: np.ndarray         # 0~1. 기존 도로 위
     building: np.ndarray
+    existing_low: np.ndarray    # 기존 지하시설 추정 높이의 최저/최고. 없으면 inf, -inf
+    existing_high: np.ndarray
 
     @classmethod
     def empty(cls, n: int) -> "SiteSamples":
-        return cls(np.zeros(n, bool), np.zeros(n), np.zeros(n), np.zeros(n), np.zeros((n, len(OFFSETS))))
+        return cls(
+            water=np.zeros(n, bool), restricted=np.zeros(n), bank=np.zeros(n), road=np.zeros(n),
+            building=np.zeros((n, len(OFFSETS))),
+            existing_low=np.full(n, np.inf), existing_high=np.full(n, -np.inf))
 
 
 @dataclass(frozen=True)
@@ -42,6 +47,14 @@ class Sections:
     height: np.ndarray       # 구간 평균 (계획고 - 지반고)
     kind: np.ndarray         # EARTH / BRIDGE / TUNNEL
     site: SiteSamples
+    design: np.ndarray       # 측점별 계획고 (구간 수 + 1)
+
+    def existing_gap(self) -> np.ndarray:
+        """구간별 (계획고 - 가장 가까운 기존 지하시설 높이). 시설이 없으면 inf."""
+        middle = (self.design[:-1] + self.design[1:]) / 2
+        a, b = middle - self.site.existing_low, middle - self.site.existing_high
+        gap = np.where(np.abs(a) <= np.abs(b), a, b)
+        return np.where(np.isinf(gap), np.inf, gap)
 
 
 def earthwork_cost(length, height, costs) -> np.ndarray:
@@ -94,7 +107,7 @@ def build_sections(stations, design, ground, site: SiteSamples, costs) -> Sectio
             kind[i:j] = EARTH
         elif k == TUNNEL and open_cut[i:j].sum() <= run_length * costs.per_km.tunnel / 1000:
             kind[i:j] = EARTH
-    return Sections(length, height, kind, site)
+    return Sections(length, height, kind, site, np.asarray(design, dtype=float))
 
 
 def to_structures(stations, kind) -> StructureCollection:

@@ -25,7 +25,7 @@ FOLLOW_GROUND = math.nan     # VIP 계획고가 이 값이면 지반을 따른�
 class Genes:
     ips: tuple[tuple[float, float], ...]      # BP, IP..., EP (TM)
     radii: tuple[float, ...]                  # 중간 IP 별 희망 반경
-    vips: tuple[tuple[float, float], ...] | None = None   # (진행도, 계획고). None 이면 지반 추종
+    vips: tuple[tuple[float, float], ...] | None = None   # (진행도, 계획고). 0 과 1 은 시종점. None 이면 지반 추종
 
     def __post_init__(self):
         if len(self.radii) != len(self.ips) - 2:
@@ -110,10 +110,14 @@ def _change_vips(vips: list[list[float]], height: float) -> None:
         for v in vips[i:i + n]:
             v[1] += shift
     elif kind < 0.8:
-        random.choice(vips)[0] += random.uniform(-0.5, 0.5) / (len(vips) + 1)
+        v = random.choice(vips)
+        if 0 < v[0] < 1:     # 시종점 VIP 는 옮기거나 빼지 않는다
+            v[0] = min(max(v[0] + random.uniform(-0.5, 0.5) / (len(vips) + 1), 1e-6), 1 - 1e-6)
     elif kind < 0.9:
         u = random.random()
         us, es = zip(*sorted(vips))
         vips.append([u, float(np.interp(u, us, es))])
-    elif len(vips) > 1:
-        vips.pop(random.randrange(len(vips)))
+    else:
+        i = random.randrange(len(vips))
+        if 0 < vips[i][0] < 1:
+            vips.pop(i)

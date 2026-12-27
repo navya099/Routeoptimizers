@@ -1,6 +1,6 @@
 # gis/crossings.py
 """노선과 OSM 객체의 횡단/저촉 분석. 평가용 요약은 crossing_points."""
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 
 import numpy as np
 import shapely
@@ -31,6 +31,7 @@ class Crossing:
     height: float        # 계획고 - 지반고
     lat: float
     lon: float
+    gap: float | None = None    # 기존 지하시설이면 (계획고 - 시설 추정 높이)
 
 
 @dataclass(frozen=True)
@@ -72,6 +73,7 @@ def analyze_route(route: Route, layers: osm.OsmLayers,
     crossings = _water_crossings(route, line, layers)
     for kind in (osm.ROAD, osm.RAIL):
         crossings += _line_crossings(route, line, layers[kind], kind)
+        crossings += _underground_crossings(route, line, layers[kind], kind)
     crossings.sort(key=lambda c: c.station)
 
     encroachments = []
@@ -108,9 +110,21 @@ def _line_crossings(route, line, layer, kind) -> list[Crossing]:
             for start, end, cls, name in _facility_spans(line, layer)]
 
 
-def _facility_spans(line, layer) -> list[tuple]:
+def _underground_crossings(route, line, layer, kind) -> list[Crossing]:
+    gaps = route.sections.existing_gap()
+    out = []
+    for start, end, cls, name in _facility_spans(line, layer, underground=True):
+        first, last = (route.section_index(s) for s in (start, end))
+        gap = float(min(gaps[first:last + 1], key=abs))
+        out.append(replace(
+            _crossing(route, kind, cls, name, start, end),
+            kind=f"지하{_LABELS[kind]}", gap=gap if np.isfinite(gap) else None))
+    return out
+
+
+def _facility_spans(line, layer, underground=False) -> list[tuple]:
     """도로/철도 횡단. 이름 있는 시설 곁의 이름 없는 램프, 측선은 그 시설로 본다."""
-    hits = _layer_spans(line, layer)
+    hits = _layer_spans(line, layer, underground)
     named = _merge([h for h in hits if h[3]], MERGE_DISTANCE, same_name=True)
     unnamed = _merge([
         h for h in hits if not h[3] and not any(
@@ -140,14 +154,14 @@ def _crossing(route, kind, cls, name, start, end) -> Crossing:
     station = (start + end) / 2
     # 수면처럼 넓은 횡단은 양 끝까지 같은 구조물이어야 그 형식으로 본다
     types = {_structure_at(route, s) for s in (start, station, end)}
-    lon, lat = (np.interp(station, route.stations, v) for v in zip(*route.wgs_coords))
+    lon, lat = route.wgs_at(station)
     height = (np.interp(station, route.stations, route.design_elevs)
               - np.interp(station, route.stations, route.ground_elevs))
     return Crossing(
         kind=_LABELS[kind], cls=cls, name=name,
         station=float(station), length=float(end - start),
         structure=types.pop() if len(types) == 1 else EARTHWORK,
-        height=float(height), lat=float(lat), lon=float(lon),
+        height=float(height), lat=lat, lon=lon,
     )
 
 
@@ -180,9 +194,10 @@ def _buildings(route, line, layers, half_width) -> tuple[int, float, int]:
 # ------------------------------------------------------------------
 # 측점 구간 계산
 # ------------------------------------------------------------------
-def _layer_spans(line, layer) -> list[tuple[float, float, str, str]]:
-    """지상 객체와 겹치는 측점 구간 [(시작, 끝, 등급, 이름)]. 점으로 만나면 길이 0."""
-    index = np.array([i for i in layer.intersecting(line) if not layer.underground[i]], dtype=int)
+def _layer_spans(line, layer, underground=False) -> list[tuple[float, float, str, str]]:
+    """지상(또는 지하) 객체와 겹치는 측점 구간 [(시작, 끝, 등급, 이름)]. 점으로 만나면 길이 0."""
+    index = layer.intersecting(line)
+    index = index[layer.underground[index] == underground]
     if not len(index):
         return []
     parts, owner = shapely.get_parts(

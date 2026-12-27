@@ -51,8 +51,10 @@ class GeneticAlgorithm:
     def _repaired(genes: Genes, route) -> Genes:
         """실제로 만들어진 종단과 반경을 유전자에 되돌려, 다음 변이가 거기서 출발하게 한다."""
         axis = progress(route.tm_coords, genes.ips[0], genes.ips[-1])
-        vips = tuple(
-            (float(np.interp(sta, route.stations, axis)), elev) for sta, elev in route.pvis[1:-1])
+        (_, first), *middle, (_, last) = route.pvis
+        vips = ((0.0, first),
+                *((float(np.interp(sta, route.stations, axis)), elev) for sta, elev in middle),
+                (1.0, last))
         # 꺾이지 않는 IP 가 빠졌으면 반경의 대응을 알 수 없으므로 그대로 둔다
         radii = tuple(route.radii) if len(route.radii) == len(genes.radii) else genes.radii
         return Genes(genes.ips, radii, vips)

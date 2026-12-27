@@ -85,6 +85,17 @@ def test_mutate_profile():
     assert counts == {3, 4, 5}
 
 
+def test_terminal_vips_never_move_or_vanish():
+    genes = Genes(A.ips, A.radii, ((0.0, 5.0), (0.5, 5.0), (1.0, 5.0)))
+    heights = set()
+    for _ in range(300):
+        genes = mutate_profile(genes, 10)
+        us = [u for u, _ in genes.vips]
+        assert us[0] == 0 and us[-1] == 1 and all(0 < u < 1 for u in us[1:-1])
+        heights.add(genes.vips[0][1])
+    assert len(heights) > 10
+
+
 def test_mutate_profile_without_vips():
     for vips in (None, ()):
         genes = Genes(A.ips, A.radii, vips)

@@ -6,6 +6,7 @@ import pytest
 
 from core.evaluate import Evaluation, HARD_PENALTY
 from core.route_builder import RouteBuilder
+from core.stops import Stop
 from ga.candidate import Candidate
 from out.excel_report import export_excel_report
 from out.out_ga import format_top10
@@ -21,7 +22,8 @@ class ValleyDem:
 def _candidate(ips=((200000, 550000), (205000, 550000), (210000, 552000)), radii=(4000.0,)):
     route = RouteBuilder(ValleyDem(), 50).build(ips, radii)
     evaluation = Evaluation(
-        75.5, 1234.567, {"토공": 1234.567}, {"하천 여유고 부족": 30.0}) if route else Evaluation(
+        75.5, 1234.567, {"토공": 1234.567}, {"하천 여유고 부족": 30.0},
+        stops=(Stop("시점", 100.0, "지하", -20.0, 150000.0, 0.0, 0.0),)) if route else Evaluation(
         HARD_PENALTY, constraints_ok=False)
     return Candidate(None, route, evaluation)
 
@@ -33,6 +35,9 @@ def test_values_and_json():
     alignment = cand.route.alignment
     assert top["노선연장"] == alignment.length
     assert top["공사비"] == 1234.6
+    [stop] = top["정거장목록"]
+    assert (stop["name"], stop["kind"], stop["cost"]) == ("시점", "지하", 150000.0)
+    assert [stop["lat"], stop["lon"]] == pytest.approx(top["coords"][2])
     assert top["곡선갯수"] == 1 and top["최소곡선반경"] == 4000.0
     assert top["교량갯수"] == alignment.bridge_count >= 1
     assert len(top["coords"]) == len(top["station_list"]) == len(top["collections"])
@@ -70,7 +75,7 @@ def test_excel_report_with_gis(tmp_path):
     path = tmp_path / "r.xlsx"
     export_excel_report([plain, analyzed], str(path))
     sheets = pd.read_excel(path, sheet_name=None)
-    assert list(sheets) == ["노선", "사업비(백만원)", "횡단", "통과구간"]
+    assert list(sheets) == ["노선", "사업비(백만원)", "정거장", "횡단", "통과구간"]
     assert sheets["횡단"].loc[0, ["ID", "이름", "측점"]].tolist() == [1, "국도", 123.4]
     assert sheets["노선"]["저촉건물"].tolist()[1] == 3
 

@@ -5,6 +5,7 @@ GA 최종 후보를 웹/엑셀/지도용 dict 로 변환.
 반환 dict 는 json 직렬화 가능한 원시 타입만 포함한다.
 """
 from core.route import Route
+from core.stops import Stop
 from ga.candidate import Candidate
 
 EARTHWORK = "토공"
@@ -34,6 +35,12 @@ def format_top10(population: list[Candidate], top_n: int) -> list[dict]:
     return [_format(i, c) for i, c in enumerate(feasible_top(population, top_n))]
 
 
+def _format_stop(route: Route, stop: Stop) -> dict:
+    lon, lat = route.wgs_at(stop.station)
+    return {"name": stop.name, "station": stop.station, "kind": stop.kind,
+            "height": stop.height, "cost": round(stop.cost, 1), "lat": lat, "lon": lon}
+
+
 def _format(index: int, cand: Candidate) -> dict:
     route, evaluation = cand.route, cand.evaluation
     alignment = route.alignment
@@ -51,6 +58,7 @@ def _format(index: int, cand: Candidate) -> dict:
         "최소곡선반경": float(min(radii)) if radii else None,
         "fitness": float(evaluation.fitness),
         "사업비내역": {k: round(v, 1) for k, v in evaluation.breakdown.items()},
+        "정거장목록": [_format_stop(route, stop) for stop in evaluation.stops],
         "조건위반": {k: round(v, 1) for k, v in evaluation.violations.items()},   # 연장 (m)
         "coords": [[float(lat), float(lon)] for lon, lat in route.wgs_coords],
         "fls": [[float(s), float(e)] for s, e in route.pvis],

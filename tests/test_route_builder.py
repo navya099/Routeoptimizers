@@ -1,4 +1,5 @@
 # tests/test_route_builder.py
+import copy
 import math
 
 import numpy as np
@@ -36,9 +37,21 @@ def test_vips_are_placed_by_progress():
     end = (210000, 550000)
     route = RouteBuilder(FakeDem(), 50).build(
         [IPS[0], (205000, 552000), end], [3000.0], [(0.5, 90.0)])
-    sta, elev = route.pvis[1]
-    assert elev == pytest.approx(90)
+    [sta] = [s for s, e in route.pvis if e == pytest.approx(90)]
     assert route.alignment.point_at(sta).x == pytest.approx(205000, abs=1)
+
+
+def test_terminal_elevation_is_a_gene_within_limits():
+    def ends(costs, *elevations):
+        vips = list(zip((0.0, 1.0), elevations))
+        route = RouteBuilder(FakeDem(), 50, costs=costs).build(IPS, [4000.0, 5000.0], vips)
+        return [route.design_elevs[i] - route.ground_elevs[i] for i in (0, -1)]
+
+    costs = copy.deepcopy(load_costs())
+    ground = RouteBuilder(FakeDem(), 50).build(IPS, [4000.0, 5000.0]).ground_elevs
+    assert ends(costs, ground[0] - 20, ground[-1] - 999) == pytest.approx([-20, -40])
+    costs.station.underground_terminals = False
+    assert ends(costs, ground[0] - 20, ground[-1] - 999) == pytest.approx([5, 5])
 
 
 def test_curve_stations():

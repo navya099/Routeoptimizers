@@ -8,6 +8,7 @@ VIP 간격과 계획고 간격을 등급 기준(vip_spacing, level_step)으로 �
 높이차(보통 수십 cm, 고속철도는 최대 4m 안팎)는 무시한다.
 """
 import numpy as np
+from scipy.ndimage import maximum_filter1d
 
 from core.overlap import overlap_length, place_vips, spiral_spans
 from core.profilecreator import level_blocks
@@ -167,24 +168,28 @@ def _terminal_ok(levels, ground, station, kind) -> np.ndarray:
     return (levels >= ground + low) & (levels <= ground + high)
 
 
-def height_table(length, ground, site, costs, heights) -> tuple[np.ndarray, np.ndarray]:
+def height_table(length, ground, site, costs, heights, guard=0) -> tuple[np.ndarray, np.ndarray]:
     """
     (구간, 지반에서의 높이) 별 (사업비 + 벌점, 형식). 환기구는 길이에 비례한다고 본다.
 
     Args:
         heights: 모든 구간에 공통인 높이들, 또는 (구간, m) 별 높이
+        guard: 위아래로 이만큼의 칸까지 본 가장 큰 벌점을 매긴다. 높이를 칸에 맞추고 종곡선을 넣으면서
+            생기는 오차 때문에, 한도에 딱 붙인 종단이 몇십 cm 모자라게 되는 것을 막는다
     """
     n = len(length)
     height = np.broadcast_to(heights, (n, np.shape(heights)[-1]))
     m = height.shape[1]
     index, height = np.repeat(np.arange(n), m), height.ravel()
-    samples, length = site.take(index), np.asarray(length)[index]
+    samples, length = site.repeat(m), np.asarray(length)[index]
     s = Sections(length, height, np.asarray(ground)[index] + height,
                  classify(length, height, samples, costs), samples)
     total = sum(section_costs(s, costs).values())
     prices = shortfall_prices(costs)
-    for name, amount in section_shortfalls(s, costs).items():
-        total = total + amount * length * prices[name]
+    penalty = sum(amount * prices[name] for name, amount in section_shortfalls(s, costs).items())
+    if guard:
+        penalty = maximum_filter1d(penalty.reshape(n, m), 2 * guard + 1, axis=1, mode="nearest").ravel()
+    total = total + penalty * length
     natm = (s.kind == TUNNEL) & ~is_box(height, costs)
     total = total + natm * length * costs.tunnel.ventilation / costs.tunnel.ventilation_spacing
     return total.reshape(n, m), s.kind.reshape(n, m)
@@ -192,7 +197,8 @@ def height_table(length, ground, site, costs, heights) -> tuple[np.ndarray, np.n
 
 def _interval_table(stations, ground, site, crossings, costs, heights) -> np.ndarray:
     length = np.diff(stations)
-    table, kind = height_table(length, (ground[:-1] + ground[1:]) / 2, site, costs, heights)
+    table, kind = height_table(length, (ground[:-1] + ground[1:]) / 2, site, costs, heights,
+                               guard=1)
     for sta, name in crossings:
         i = min(int(np.searchsorted(stations, sta, side="right")) - 1, len(length) - 1)
         table[i] += (kind[i] == EARTH) * getattr(costs.crossing, name)

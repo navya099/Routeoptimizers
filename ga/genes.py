@@ -126,6 +126,30 @@ def mutate_plan(genes: Genes, rate: float, distance: float, min_radius: float) -
     return Genes(tuple(ips), tuple(radii), None if moved else genes.vips)
 
 
+def nudge_plan(genes: Genes, distance: float, min_radius: float) -> Genes:
+    """한 곳만 조금 바꾼 평면: IP 이동(이웃한 둘을 함께 옮기기도 한다), 반경 변경, IP 추가나 제거."""
+    ips, radii = list(genes.ips), list(genes.radii)
+    n, kind = len(radii), random.random()
+    if not n or kind < 0.12:
+        k = random.randrange(n + 1)
+        t = random.uniform(0.3, 0.7)
+        a, b = ips[k], ips[k + 1]
+        ips.insert(k + 1, tuple(p + t * (q - p) + random.gauss(0, distance) for p, q in zip(a, b)))
+        radii.insert(k, max(radii[max(k - 1, 0):k + 1], default=2 * min_radius))
+    elif kind < 0.24:
+        k = random.randrange(n)
+        del ips[k + 1], radii[k]
+    elif kind < 0.42:
+        k = random.randrange(n)
+        radii[k] = mutate_radius(radii[k], min_radius)
+    else:
+        k = random.randrange(n)
+        dx, dy = random.gauss(0, distance), random.gauss(0, distance)
+        for i in range(k, min(k + 1 + (kind > 0.8), n)):
+            ips[i + 1] = (ips[i + 1][0] + dx, ips[i + 1][1] + dy)
+    return Genes(tuple(ips), tuple(radii))
+
+
 def mutate_radius(radius: float, min_radius: float) -> float:
     r = radius * math.exp(random.uniform(-0.7, 0.7))
     return min(max(round(r, -2), min_radius), MAX_RADIUS)

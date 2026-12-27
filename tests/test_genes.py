@@ -5,7 +5,7 @@ import pytest
 
 from core.route_builder import progress
 from ga.genes import (
-    MAX_RADIUS, Genes, crossover, drop_sharp_ips, mutate_plan, mutate_profile,
+    MAX_RADIUS, Genes, crossover, drop_sharp_ips, mutate_plan, mutate_profile, nudge_plan,
 )
 
 A = Genes(((0, 0), (1000, 50), (2000, -50), (3000, 20), (10000, 0)), (1100., 1200., 1300.),
@@ -105,3 +105,13 @@ def test_drop_sharp_ips_keeps_radii_aligned():
     kept = drop_sharp_ips(genes)
     assert len(kept.ips) < len(genes.ips)
     assert kept.radii == tuple(genes.radii[genes.ips.index(ip) - 1] for ip in kept.ips[1:-1])
+
+
+def test_nudge_changes_one_place():
+    """시종점은 두고 한 곳만 바꾼다. IP 가 없는 직선에서는 IP 를 만든다."""
+    for _ in range(100):
+        child = nudge_plan(A, 100.0, 1100.0)
+        assert (child.ips[0], child.ips[-1]) == (A.ips[0], A.ips[-1]) and child.vips is None
+        assert abs(len(child.radii) - len(A.radii)) <= 1
+        assert len(set(A.ips) - set(child.ips)) <= 2
+    assert len(nudge_plan(Genes(((0, 0), (9, 0)), ()), 1.0, 1100.0).radii) == 1

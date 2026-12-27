@@ -9,6 +9,7 @@ VIP 간격과 계획고 간격을 등급 기준(vip_spacing, level_step)으로 �
 """
 import numpy as np
 
+from core.overlap import overlap_length, place_vips, spiral_spans
 from core.profilecreator import level_blocks
 from core.sections import (
     BRIDGE, EARTH, TUNNEL, Sections,
@@ -21,6 +22,7 @@ from core.stops import (
 )
 
 HEIGHT_RANGE = (-90.0, 60.0)  # 비용을 미리 계산해 두는 (계획고 - 지반고)
+USUAL_BREAK = 0.02            # 완화곡선에서 띄울 거리를 정할 때 가정하는 기울기 변화
 WRONG_KIND = 1e7              # 고른 정거장 형식이 되지 않는 높이를 피하게 하는 벌점
 KIND_MARGIN = 0.5             # 형식별 높이 범위에 두는 여유 (m). 측점과 종곡선 오차
 CLIMB_PRICE = 5.0             # 비용이 같으면 오르내림이 적은 종단을 고르게 한다 (백만원/m)
@@ -43,7 +45,9 @@ def optimize_profile(stations, ground, site, crossings, costs, standard: Standar
     spacing, level_step, max_grade = standard.vip_spacing, standard.level_step, standard.max_grade
     if stations[-1] < 4 * spacing:
         return None
-    vips = _vip_stations(stations[-1], spacing, fixed)
+    spans = spiral_spans(curves)
+    room = standard.vertical_length(USUAL_BREAK) / 2
+    vips = _vip_stations(stations[-1], spacing, fixed, spans, room)
     if vips is None:
         return None
     levels = np.arange(np.floor((ground.min() - c.max_terminal_depth) / level_step),
@@ -100,7 +104,9 @@ def optimize_profile(stations, ground, site, crossings, costs, standard: Standar
         else:
             change = np.abs(rise[None, :] / gaps[i] - rise[:, None] / gaps[i - 1])
             fits = change <= standard.max_break(min(gaps[i - 1], gaps[i])) + 1e-9
-            linked = np.where(fits, best[..., None], np.inf)       # (p, 높이, 앞 기울기, 기울기)
+            overlap = overlap_length(vips[i], standard.vertical_lengths(change), spans)
+            linked = np.where(fits, best[..., None] + overlap * standard.spiral_overlap_price(costs),
+                              np.inf)       # (p, 높이, 앞 기울기, 기울기)
             from_shift = linked.argmin(axis=2)
             reached = np.take_along_axis(linked, from_shift[:, :, None], axis=2)[:, :, 0]
 
@@ -137,10 +143,11 @@ def optimize_profile(stations, ground, site, crossings, costs, standard: Standar
     return vips, levels[path[::-1]]
 
 
-def _vip_stations(length: float, spacing: float, fixed=()) -> np.ndarray | None:
+def _vip_stations(length: float, spacing: float, fixed, spans, room: float) -> np.ndarray | None:
     """
     create_profile 이 그대로 받아들이는 VIP 배치.
 
+    사이의 변화점은 고르게 두되 완화곡선(spans)에서 room 만큼 띄운다.
     양 끝 한 간격과, 지정 정거장을 가운데 둔 한 간격은 정거장 구간이다. 자리가 없으면 None.
     """
     blocks = level_blocks(length, spacing, fixed)
@@ -148,7 +155,7 @@ def _vip_stations(length: float, spacing: float, fixed=()) -> np.ndarray | None:
         return None
     out = [blocks[0][0]]
     for (_, a), (b, _) in zip(blocks, blocks[1:]):
-        out += np.linspace(a, b, max(1, int((b - a) / spacing + 1e-9)) + 1).tolist()
+        out += place_vips(a, b, spacing, spans, room).tolist()
     return np.array([*out, blocks[-1][1]])
 
 

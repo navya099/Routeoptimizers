@@ -95,3 +95,5 @@ free_water_length = 200.0     # [임시] 이 길이까지는 비스듬해도 허
 along_river_penalty = 100.0   # 한도를 넘는 교량 1m 당
 restricted_penalty = 100.0    # 보호구역/군사시설 지상 통과, 분석 범위 이탈 1m 당
 long_grade_penalty = 1000.0   # 여객전용선의 긴 급기울기. 한도를 넘는 고저차 1m 당
+spiral_penalty = 100.0        # 자갈도상에서 종곡선이 완화곡선에 겹치는 길이 1m 당
+spiral_exception = 10.0       # 콘크리트도상은 겹쳐도 되지만 되도록 피하게 하는 값. 1m 당

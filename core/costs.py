@@ -31,7 +31,7 @@ def with_strict_penalties(costs, factor: float):
                          (strict.station, ["grade_penalty", "curve_penalty", "kind_penalty"]),
                          (strict.constraint, [
                              "water_penalty", "along_river_penalty", "restricted_penalty",
-                             "long_grade_penalty"])):
+                             "long_grade_penalty", "spiral_penalty"])):
         for name in names:
             setattr(table, name, getattr(table, name) * factor)
     return strict

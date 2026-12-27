@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from core.overlap import find_overlaps
 from core.route import Route
 from core.standards import LEGAL_GRADE, MIXED_GRADE, Standard, load_standard
 from core.stops import Stop, kind_heights, place_stops, structure_cost
@@ -21,6 +22,7 @@ from core.sections import (
 HARD_PENALTY = -1e6
 TIGHT_PLATFORM, LONG_GRADE = "급곡선 승강장", "긴 급기울기"
 WRONG_KIND = "지정 형식 불일치"
+SPIRAL_OVERLAP = "종곡선·완화곡선 겹침"
 LONG_SPAN, STEEP_SPAN = 10000.0, 6000.0
 
 
@@ -80,6 +82,9 @@ def find_violations(route: Route, stops, costs) -> list[Violation]:
             out.append(Violation(
                 WRONG_KIND, stop.station - half, stop.station + half,
                 f"{stop.name} {stop.wanted} 지정, 계획고-지반고 {stop.height:.1f} m ({need} 필요)"))
+    if not route.standard.slab:
+        out += [Violation(SPIRAL_OVERLAP, o.start, o.end, f"변화점 {o.station:,.0f} m, {o.length:.0f} m 겹침")
+                for o in find_overlaps(route.vertical_curves, route.curves)]
     if route.standard.passenger_only:
         out += [Violation(LONG_GRADE, a, b, detail)
                 for a, b, _, detail in long_grades(sta, route.design_elevs)]
@@ -178,6 +183,7 @@ class Evaluator:
         steep = sum(stop.excess_grade for stop in stops)
         tight = sum(stop.radius < c.station.min_curve_radius for stop in stops)
         wrong = [stop.mismatch for stop in stops if stop.mismatch > 0]
+        overlap = sum(o.length for o in find_overlaps(route.vertical_curves, route.curves))
         climbs = (long_grades(route.stations, route.design_elevs)
                   if self.standard.passenger_only else [])
 
@@ -186,7 +192,8 @@ class Evaluator:
                    + steep * 1000 * c.station.grade_penalty
                    + tight * c.station.curve_penalty
                    + sum(1 + m / 10 for m in wrong) * c.station.kind_penalty
-                   + sum(over for *_, over, _ in climbs) * c.constraint.long_grade_penalty)
+                   + sum(over for *_, over, _ in climbs) * c.constraint.long_grade_penalty
+                   + overlap * self.standard.spiral_overlap_price(c))
         violations = {k: float(s.length[v > 0].sum()) for k, v in shortfalls.items()}
         restricted = "보호구역/범위 밖 지상 통과"
         violations[restricted] = float((shortfalls[restricted] * s.length).sum())
@@ -195,5 +202,6 @@ class Evaluator:
             sum(stop.excess_grade > 0 for stop in stops) * c.station.platform_length)
         violations[TIGHT_PLATFORM] = float(tight * c.station.platform_length)
         violations[WRONG_KIND] = float(len(wrong) * c.station.platform_length)
+        violations[SPIRAL_OVERLAP] = 0.0 if self.standard.slab else float(overlap)
         violations[LONG_GRADE] = float(sum(b - a for a, b, *_ in climbs))
         return float(penalty), {k: v for k, v in violations.items() if v > 0}

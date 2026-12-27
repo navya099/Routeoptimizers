@@ -14,6 +14,7 @@
 # emu_only            전기동차전용선. 아니면서 25 permil 을 넘으면 여객전용선으로 본다
 # vertical_radius     최소 종곡선 반경 (m). 제11조
 # min_break           기울기 차가 이 값 이상이면 종곡선을 둔다. 제11조 1항
+# slab                콘크리트도상. 부득이하면 종곡선이 완화곡선에 걸쳐도 된다. 제11조 5항
 # vip_spacing         종단 변화점의 최소 간격 (m). 종곡선과 승강장이 들어갈 길이 [임시]
 #
 # [등급.costs.*] 는 costs.toml 의 같은 항목을 대신한다. 단위 백만원.
@@ -32,6 +33,7 @@ max_grade = 0.035               # 전기동차전용선
 emu_only = true
 vertical_radius = 3500.0
 min_break = 0.004
+slab = true
 vip_spacing = 500.0
 
 
@@ -74,6 +76,7 @@ min_element = 130.0
 max_grade = 0.025               # 여객화물혼용선. 여객전용선은 35 permil 까지
 vertical_radius = 22000.0
 min_break = 0.001
+slab = true
 vip_spacing = 1000.0
 
 ["준고속철도".costs.track]
@@ -108,6 +111,7 @@ min_element = 180.0
 max_grade = 0.035               # 여객전용선
 vertical_radius = 40000.0
 min_break = 0.001
+slab = true
 vip_spacing = 1500.0
 
 ["고속철도".costs.track]

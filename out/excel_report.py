@@ -1,6 +1,6 @@
 import pandas as pd
 
-def export_excel_report(top10, save_file, sites=()):
+def export_excel_report(top10, save_file, sites=(), sensitivity=None):
     # 엑셀로 저장할 때 필요한 키만 선택
     excel_keys = [
         "ID",
@@ -46,6 +46,8 @@ def export_excel_report(top10, save_file, sites=()):
         _stop_sheet(top10).to_excel(writer, sheet_name="정거장", index=False)
         if sites:
             _site_sheet(sites).to_excel(writer, sheet_name="부지점검", index=False)
+        if sensitivity:
+            _sensitivity_sheet(sensitivity).to_excel(writer, sheet_name="단가민감도", index=False)
         if analyzed:
             _crossing_sheet(analyzed).to_excel(writer, sheet_name="횡단", index=False)
             _encroachment_sheet(analyzed).to_excel(writer, sheet_name="통과구간", index=False)
@@ -115,6 +117,18 @@ def _site_sheet(sites) -> pd.DataFrame:
         "정거장": s["name"], "형식 지정": s["wanted"] or "자동", "판정": s["verdict"], "내용": ", ".join(s["notes"]) or "-",
         **{f'{f["kind"]} (억원)': round(f["cost"] / 100) if f["free"] else "불가" for f in s["forms"]},
         "위도": round(s["lat"], 6), "경도": round(s["lon"], 6)} for s in sites])
+
+
+def _sensitivity_sheet(s) -> pd.DataFrame:
+    """항목별로 단가를 낮추고 높일 때 대안마다의 사업비 변화 (억원)."""
+    percent = f'{s["spread"]:.0%}'
+    return pd.DataFrame([{
+        "항목": f["name"], "근거": "임시(경계값)" if f["boundary"] else "임시" if f["provisional"] else "지침",
+        **{f"대안 {i} ({sign}{percent}, 억원)": round(f[side][i] / 100, 1)
+           for i in s["compared"] for sign, side in (("-", "low"), ("+", "high"))},
+        f"-{percent} 때 1위": f'대안 {f["low_leader"]}', f"+{percent} 때 1위": f'대안 {f["high_leader"]}',
+        "1위가 바뀌는 배율": ", ".join(f'{w["ratio"]:.2f}' for w in f["switches"]) or "-"}
+        for f in s["factors"]])
 
 
 def _crossing_sheet(entries) -> pd.DataFrame:

@@ -9,6 +9,7 @@
 body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.6 system-ui, "Malgun Gothic", "Noto Sans KR", sans-serif; }
 main { max-width:1000px; margin:0 auto; padding:32px 20px 64px; }
 h1 { font-size:26px; margin:0; } h2 { font-size:19px; margin:40px 0 12px; } h3 { font-size:16px; margin:0 0 8px; }
+h3.gap { margin-top:24px; }
 .sub, figcaption { color:var(--muted); font-size:13px; } .sub { margin:4px 0 20px; }
 .lead { background:var(--wash); border-radius:8px; padding:16px 20px; } .lead p { margin:4px 0; }
 .lead .hero { font-size:28px; font-weight:600; }

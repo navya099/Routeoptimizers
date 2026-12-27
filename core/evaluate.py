@@ -135,7 +135,7 @@ class Evaluator:
 
         stops = place_stops(route.stations, route.sections, self.costs, route.curves,
                             route.via_stations)
-        breakdown = self._breakdown(route, stops)
+        breakdown = self.breakdown(route, stops)
         cost = sum(breakdown.values())
         penalty, violations = self._violations(route, stops)
         fitness = 100.0 * self._baseline(route) / (cost + penalty)
@@ -155,7 +155,8 @@ class Evaluator:
                 + float(structure_cost(5.0, False, False, False, station)) * station.count
                 + 2 * station.terminal_building)
 
-    def _breakdown(self, route: Route, stops) -> dict[str, float]:
+    def breakdown(self, route: Route, stops) -> dict[str, float]:
+        """항목별 사업비 (백만원)."""
         c, s = self.costs, route.sections
         parts = {k: float(v.sum()) for k, v in section_costs(s, c).items()}
         natm = (s.kind == TUNNEL) & ~is_box(s.height, c)

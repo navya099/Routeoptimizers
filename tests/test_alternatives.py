@@ -49,6 +49,15 @@ def test_least_violation_leads_when_nothing_complies():
     assert [c.fitness for c in select_alternatives(ranked)] == [50, 60, 58]
 
 
+def test_conclusion_does_not_claim_cheapest_when_riders_decide():
+    """이동시간 때문에 더 비싼 안이 앞에 오면 가장 싸다고 쓰지 않는다."""
+    from out.comparison_report import _conclusion
+    entry = {"판정": COMPLIANT, "노선연장": 1e4, "터널연장": 0.0, "교량연장": 0.0, "위반구간": []}
+    first, second = {**entry, "ID": 1, "공사비": 900.0}, {**entry, "ID": 2, "공사비": 800.0}
+    assert "이동시간을 합쳐" in _conclusion([first, second])
+    assert "사업비가 가장 적다" in _conclusion([second, first])
+
+
 def test_strict_penalties_do_not_touch_original():
     costs = load_costs()
     strict = with_strict_penalties(costs, 20)

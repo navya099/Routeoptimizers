@@ -66,6 +66,7 @@ def comparison_table(entries) -> pd.DataFrame:
             "총사업비 (억원)": round(e["공사비"] / 100),
             **{f"  {k} (억원)": round(v / 100) for k, v in e["사업비내역"].items()},
             "대안 1 대비 (억원)": round((e["공사비"] - base) / 100),
+            "이용객 이동시간 (억원, 사업비 별도)": round(e["이용객이동시간"] / 100),
             "노선연장 (km)": round(e["노선연장"] / 1000, 2),
             "  토공 (km)": round(e["토공연장"] / 1000, 2),
             "  교량 (km)": round(e["교량연장"] / 1000, 2),

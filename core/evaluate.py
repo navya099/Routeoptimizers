@@ -13,7 +13,7 @@ import numpy as np
 from core.overlap import find_overlaps
 from core.route import Route
 from core.standards import LEGAL_GRADE, MIXED_GRADE, Standard, load_standard
-from core.stops import Stop, excess_depth, kind_heights, place_stops, structure_cost
+from core.stops import Stop, access_time_price, excess_depth, kind_heights, place_stops, structure_cost
 from core.waypoints import PASS_TOLERANCE
 from core.sections import (
     BRIDGE, EARTH, TUNNEL,
@@ -36,6 +36,7 @@ class Evaluation:
     violations: dict[str, float] = field(default_factory=dict)  # 조건 위반 연장 (m)
     constraints_ok: bool = True
     stops: tuple[Stop, ...] = ()
+    access_time: float = 0.0        # 이용객이 승강장을 오르내리는 시간의 가치 (백만원). 총사업비 밖
 
 
 @dataclass(frozen=True)
@@ -144,8 +145,10 @@ class Evaluator:
         breakdown = self.breakdown(route, stops)
         cost = sum(breakdown.values())
         penalty, violations = self._violations(route, stops)
-        fitness = 100.0 * self._baseline(route) / (cost + penalty)
-        return Evaluation(float(fitness), float(cost), breakdown, violations, stops=tuple(stops))
+        access = float(sum(access_time_price(stop.height, self.costs.station) for stop in stops))
+        fitness = 100.0 * self._baseline(route) / (cost + penalty + access)
+        return Evaluation(float(fitness), float(cost), breakdown, violations, stops=tuple(stops),
+                          access_time=access)
 
     def _violates_limits(self, route: Route) -> bool:
         # 곡선이 없는 직선 노선은 위반이 아니다

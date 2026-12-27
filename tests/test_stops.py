@@ -9,7 +9,7 @@ import pytest
 from core.costs import load_costs
 from core.sections import SiteSamples, build_sections
 from core.route import Curve
-from core.stops import excess_depth, place_stops, platform_radius, terminal_heights, underground_cost
+from core.stops import access_time_price, excess_depth, place_stops, platform_radius, terminal_heights, underground_cost
 
 COSTS = load_costs()
 STATIONS = np.arange(0, 10001, 50.0)
@@ -72,13 +72,13 @@ def test_station_avoids_excessive_depth():
 
 
 def test_deep_station_becomes_cavern():
-    """터널정거장은 토피가 나오는 깊이부터, 개착보다 쌀 때만 쓴다. 깊이에 따라 비싸지지 않는다."""
+    """터널정거장은 토피가 나오는 깊이부터, 개착보다 쌀 때만 쓰고 깊을수록 비싸다."""
     c = copy.deepcopy(COSTS.station)
-    cavern = c.cavern + c.cavern_building
-    shallow, *deep = underground_cost(np.array([42.9, 43.0, 80.0]), c)
-    assert shallow > cavern and deep == [cavern, cavern]
-    c.platform_length = c.short_platform
-    assert underground_cost(60.0, c) == pytest.approx(cavern * 85300 / 116900)
+    cut, at_limit, deeper = underground_cost(np.array([42.9, 43.0, 60.0]), c)
+    assert at_limit < deeper < cut
+    c.platform_length = 168.0       # 모란역의 공사비(보고서)와 건축비
+    assert underground_cost(c.cavern_access_depth, c) == pytest.approx(
+        89691 / 1.205 + c.cavern_building * 168 / 200, rel=0.005)
     c.cavern = 1e9
     assert underground_cost(43.0, c) == pytest.approx(underground_cost(42.99, c), rel=0.01)
 
@@ -158,3 +158,16 @@ def test_results_can_be_sent_as_json():
 def test_terminals_share_the_station_depth_limit():
     station = load_costs().station
     assert terminal_heights(station, None)[0] == -station.max_depth
+
+
+def test_riders_prefer_shallow_stations():
+    """이용객 이동시간은 위아래 어느 쪽이든 지상역보다 더한 높이에 비례하고, 공사비에는 들어가지 않는다."""
+    station = load_costs().station
+    assert access_time_price(-20.0, station) == pytest.approx(access_time_price(20.0, station))
+    free = station.open_cut_depth
+    assert access_time_price(free, station) == 0
+    assert access_time_price(-free - 20, station) == pytest.approx(2 * access_time_price(-free - 10, station))
+    busy = copy.deepcopy(COSTS)
+    busy.station.daily_riders *= 3
+    height = np.where(STATIONS < 5000, -25.0, -20.0)
+    assert stops(height, costs=busy)[0].cost == stops(height)[0].cost

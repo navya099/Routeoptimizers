@@ -174,6 +174,7 @@ def compute_route():
     if error:
         return error
 
-    report = (render_comparison_report(result.top, start, end, options["vias"], result.sites)
+    report = (render_comparison_report(result.top, start, end, options["vias"], result.sites,
+                                       result.sensitivity)
               if result.top else None)
-    return jsonify(result=result.top, report=report)
+    return jsonify(result=result.top, report=report, sensitivity=result.sensitivity)

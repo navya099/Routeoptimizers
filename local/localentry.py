@@ -17,6 +17,7 @@ import settings
 from core.bve.bve_process import BVEProcess
 from core.corridor import study_area
 from core.run import run_process, straight_legs
+from core.sensitivity import analyze
 from core.standards import load_standard
 from ga.candidate import Candidate
 from gis.crossings import analyze_route
@@ -39,6 +40,7 @@ class ProcessResult:
     top: list[dict]
     raw: list[Candidate]
     sites: list[dict] = field(default_factory=list)    # 정거장 부지 점검 (gis.station_check)
+    sensitivity: dict | None = None                    # 단가 민감도 (core.sensitivity)
 
 
 # ------------------------------------------------------------------
@@ -72,7 +74,8 @@ def compute(start, end, n_candidates, n_generations, top_n, chain,
     # 옮길 자리는 탐색 전 점검(check_sites)에서 보여 준다
     sites = [] if site is None else [c.to_dict() for c in check_stations(
         start, vias, end, site, SrtmDEM30(), standard.costs, suggest=False)]
-    return ProcessResult(top=top, raw=results, sites=sites)
+    return ProcessResult(top=top, raw=results, sites=sites,
+                         sensitivity=analyze(feasible_top(results, top_n), site))
 
 
 def check_sites(start, end, line_class: str | None = None, station_count: int | None = None,
@@ -125,10 +128,10 @@ def _site_within(pbf, _modified, bounds, dem_dir, _costs_file) -> SiteMap:
 # ------------------------------------------------------------------
 # 로컬 전용 부수효과
 # ------------------------------------------------------------------
-def export_excel(top: list[dict], path: Path, sites=()) -> None:
+def export_excel(top: list[dict], path: Path, sites=(), sensitivity=None) -> None:
     """엑셀 리포트 출력."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    export_excel_report(top, str(path), sites)
+    export_excel_report(top, str(path), sites, sensitivity)
     logger.info("엑셀 리포트: %s", path)
 
 
@@ -167,13 +170,14 @@ def run_main_process(start, end, n_candidates, n_generations, top_n, chain,
     if output_dir is None:
         output_dir = Path(tempfile.gettempdir()) / "mapviz"
 
-    export_excel(result.top, output_dir / "top10_report.xlsx", result.sites)
+    export_excel(result.top, output_dir / "top10_report.xlsx", result.sites,
+                 result.sensitivity)
     export_visualization(
         result.top, start, end, top_n, output_dir / "candidate_routes.html"
     )
     if result.top:
         export_comparison_report(result.top, start, end, output_dir / "comparison_report.html",
-                                 options.get("vias", ()), result.sites)
+                                 options.get("vias", ()), result.sites, result.sensitivity)
     run_bve(result.raw)
 
     return result.top

@@ -41,6 +41,7 @@ class TestApiRoutes(unittest.TestCase):
     def test_numeric_strings_are_converted(self):
         with patch("web.api_routes.compute") as m:
             m.return_value.top = []
+            m.return_value.sensitivity = None
             self.client.post("/api/compute", json={"start": ["37.5", "127"], "end": [37.6, 127.1]})
             self.assertEqual(m.call_args.kwargs["start"], (37.5, 127.0))
 
@@ -62,6 +63,7 @@ class TestApiRoutes(unittest.TestCase):
         """상한 초과 → 클램프."""
         with patch("web.api_routes.compute") as mock_compute:
             mock_compute.return_value.top = []
+            mock_compute.return_value.sensitivity = None
             r = self.client.post("/api/compute", json={
                 "start": [37.5, 127.0], "end": [37.6, 127.1],
                 "n_candidates": 99999,
@@ -74,6 +76,7 @@ class TestApiRoutes(unittest.TestCase):
         with (patch("web.api_routes.compute") as mock_compute,
               patch("web.api_routes.render_comparison_report", return_value="<html>")):
             mock_compute.return_value.top = [{"ID": 0, "fitness": 75.0}]
+            mock_compute.return_value.sensitivity = None
             r = self.client.post("/api/compute", json={
                 "start": [37.5, 127.0], "end": [37.6, 127.1],
             })
@@ -86,6 +89,7 @@ class TestApiRoutes(unittest.TestCase):
         with (patch("web.api_routes.compute") as mock_compute,
               patch("web.api_routes.render_comparison_report", return_value="")):
             mock_compute.return_value.top = []
+            mock_compute.return_value.sensitivity = None
             r = self.client.post("/api/compute", json={**body, "line_class": "고속철도"})
             self.assertEqual(r.status_code, 200)
             self.assertEqual(mock_compute.call_args.kwargs["line_class"], "고속철도")
@@ -101,6 +105,7 @@ class TestApiRoutes(unittest.TestCase):
         with (patch("web.api_routes.compute") as mock_compute,
               patch("web.api_routes.render_comparison_report", return_value="")):
             mock_compute.return_value.top = []
+            mock_compute.return_value.sensitivity = None
             self.client.post("/api/compute", json={
                 **body, "station_count": 4, "platform_length": "250", "max_grade": ""})
             sent = mock_compute.call_args.kwargs
@@ -119,6 +124,7 @@ class TestApiRoutes(unittest.TestCase):
         with (patch("web.api_routes.compute") as mock_compute,
               patch("web.api_routes.render_comparison_report", return_value="")):
             mock_compute.return_value.top = []
+            mock_compute.return_value.sensitivity = None
             self.client.post("/api/compute", json={**body, "vias": [[37.55, 127.05]]})
             self.assertEqual(mock_compute.call_args.kwargs["vias"], [(37.55, 127.05)])
             for wrong in ("37.5", [37.5, 127], [["a", 1]], [[37.5, 127.0]] * 21, {"a": 1}):

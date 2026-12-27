@@ -1,7 +1,7 @@
 # core/stops.py
 """정거장 위치 선정과 공사비."""
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
@@ -176,6 +176,32 @@ def curve_dislike(radius: float, station) -> float:
     return ON_CURVE + (radius < station.min_curve_radius) * ON_CURVE
 
 
+def _platforms(stations, sections: Sections, costs):
+    """승강장이 i 번째 구간에서 시작할 때의 (구간 수, 중심 측점, 높이, 지하, 고가, 공사비, 부지 보상비)."""
+    c = costs.station
+    m = len(sections.length)
+    n = min(m, max(1, round(c.platform_length / float(np.median(sections.length)))))
+    height = sliding_window_view(sections.height, n).mean(axis=1)
+    kinds = sliding_window_view(sections.kind, n)
+    under = (kinds == TUNNEL).any(axis=1) | (height < -c.open_cut_depth)
+    elevated = ~under & (kinds == BRIDGE).any(axis=1)
+    urban = sliding_window_view(sections.site.urban, n).mean(axis=1) > 0.5
+    cost = structure_cost(height, under, elevated, urban, c)
+    land = sliding_window_view(extra_land(sections.length, sections.site, costs), n).sum(axis=1)
+    return n, (stations[:m - n + 1] + stations[n:]) / 2, height, under, elevated, cost, land
+
+
+def reprice_stops(stations, sections: Sections, costs, stops) -> list[Stop]:
+    """이미 정한 위치와 형식은 그대로 두고 단가 costs 로 다시 계산한 정거장."""
+    _, center, *_, cost, land = _platforms(np.asarray(stations, dtype=float), sections, costs)
+    out = []
+    for k, stop in enumerate(stops):
+        i = int(np.abs(center - stop.station).argmin())
+        terminal = (k in (0, len(stops) - 1)) * costs.station.terminal_building
+        out.append(replace(stop, cost=float(cost[i]) + terminal, compensation=float(land[i])))
+    return out
+
+
 def place_stops(stations, sections: Sections, costs, curves=(), fixed=()) -> list[Stop]:
     """
     시점, 종점과 그 사이 중간 정거장을 둔다.
@@ -186,19 +212,9 @@ def place_stops(stations, sections: Sections, costs, curves=(), fixed=()) -> lis
     c = costs.station
     stations = np.asarray(stations, dtype=float)
     m = len(sections.length)
-    n = min(m, max(1, round(c.platform_length / float(np.median(sections.length)))))
-
-    # 승강장이 i 번째 구간에서 시작할 때의 조건
-    height = sliding_window_view(sections.height, n).mean(axis=1)
+    n, center, height, under, elevated, cost, land = _platforms(stations, sections, costs)
     grade = np.abs(np.diff(sections.design)) / sections.length
     excess = np.maximum(sliding_window_view(grade, n).max(axis=1) - c.max_grade - 1e-6, 0.0)
-    kinds = sliding_window_view(sections.kind, n)
-    under = (kinds == TUNNEL).any(axis=1) | (height < -c.open_cut_depth)
-    elevated = ~under & (kinds == BRIDGE).any(axis=1)
-    urban = sliding_window_view(sections.site.urban, n).mean(axis=1) > 0.5
-    cost = structure_cost(height, under, elevated, urban, c)
-    land = sliding_window_view(extra_land(sections.length, sections.site, costs), n).sum(axis=1)
-    center = (stations[:m - n + 1] + stations[n:]) / 2
     radius = [platform_radius(a, b, curves) for a, b in zip(stations[:m - n + 1], stations[n:])]
     bend = np.array([curve_dislike(r, c) for r in radius])
 
@@ -217,7 +233,7 @@ def place_stops(stations, sections: Sections, costs, curves=(), fixed=()) -> lis
             wanted, i, name = next(kinds_left, None), m - n, "종점"
         else:
             low, high = windows[k - 1]
-            pinned = low == high
+            pinned = bool(low == high)      # numpy 값이면 웹 응답(JSON)으로 못 보낸다
             wanted = next(kinds_left, None) if pinned else None
             off = np.abs(center - (low + high) / 2)
             # 지정 정거장은 측점 간격 안에서 승강장이 종곡선에 걸리지 않는 쪽으로 맞춘다

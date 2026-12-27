@@ -50,6 +50,7 @@
         <thead><tr><th>대안</th><th>판정</th><th>총사업비</th><th>연장</th><th>터널</th><th>교량</th><th>협의·보완 구간</th></tr></thead>
         <tbody></tbody>
     </table>
+    <p id="sensitivity" hidden></p>
     <canvas id="profile_canvas"></canvas>
 
 <script>
@@ -401,6 +402,7 @@ document.getElementById('computeBtn').addEventListener('click', async function()
     crossingLayer.clearLayers();
     alignmentData = [];
     showSummary([]);
+    document.getElementById('sensitivity').hidden = true;
     document.getElementById('reportBtn').hidden = true;
     if(profileChart){ profileChart.destroy(); profileChart = null; }
 
@@ -421,6 +423,11 @@ document.getElementById('computeBtn').addEventListener('click', async function()
         const data = await post('/api/compute', request);
         routes = data.result;
         reportHtml = data.report;
+        if(data.sensitivity){
+            const box = document.getElementById('sensitivity');
+            box.textContent = '단가 민감도: ' + data.sensitivity.summary.join(' ');
+            box.hidden = false;
+        }
         if(!routes.length) throw new Error('조건에 맞는 노선을 찾지 못했습니다');
     } catch(err) {
         alert('계산 실패: ' + err.message);

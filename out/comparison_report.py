@@ -5,6 +5,7 @@ import logging
 import math
 from pathlib import Path
 
+from core.sensitivity import percent_text
 from out.excel_report import comparison_table
 from gis.station_check import GOOD, form_text
 from out.out_ga import COMPLIANT
@@ -20,19 +21,22 @@ _STYLE = (Path(__file__).parent / "comparison_report.css").read_text(encoding="u
 _SCRIPT = (Path(__file__).parent / "comparison_report.js").read_text(encoding="utf-8")
 
 
-def export_comparison_report(entries, start, end, path: Path, vias=(), sites=()) -> None:
+def export_comparison_report(entries, start, end, path: Path, vias=(), sites=(),
+                             sensitivity=None) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(render_comparison_report(entries, start, end, vias, sites), encoding="utf-8")
+    path.write_text(render_comparison_report(entries, start, end, vias, sites, sensitivity),
+                    encoding="utf-8")
     logger.info("대안 비교 보고서: %s", path)
 
 
-def render_comparison_report(entries, start, end, vias=(), sites=()) -> str:
+def render_comparison_report(entries, start, end, vias=(), sites=(), sensitivity=None) -> str:
     """
     Args:
         entries: format_top10 출력. 조건을 지키는 안이 먼저
         start, end: (위도, 경도)
         vias: 지정 정거장의 (위도, 경도)
         sites: 정거장 부지 점검 (gis.station_check). 없으면 그 절을 뺀다
+        sensitivity: 단가 민감도 (core.sensitivity.analyze). 없으면 그 절을 뺀다
     """
     point = "{0[0]:.5f}, {0[1]:.5f}".format
     through = "".join(f" · 지정 {k} {point(v)}" for k, v in enumerate(vias, start=1))
@@ -48,6 +52,7 @@ def render_comparison_report(entries, start, end, vias=(), sites=()) -> str:
 <h2>대안 비교</h2>{_table(entries)}
 {_sites(sites)}
 <h2>사업비 구성</h2>{_cost_chart(entries)}
+{_sensitivity(sensitivity)}
 <h2>대안별 평면과 종단</h2>{"".join(_card(e, entries) for e in entries)}
 <h2>협의·보완이 필요한 구간</h2>{_violations(entries)}
 <h2>전제와 한계</h2>{_NOTES}
@@ -56,7 +61,7 @@ def render_comparison_report(entries, start, end, vias=(), sites=()) -> str:
 
 _NOTES = """<ul>
 <li>공사비는 KDI 예비타당성조사 세부지침(2021)의 2019년 표준공사비이며 VAT, 시설부대경비, 예비비, 차량기지는 빠져 있다.</li>
-<li>건물 보상 단가는 가정값이다. 공시지가를 반영하면 순위가 바뀔 수 있다.</li>
+<li>건물 보상 단가는 가정값이다. 공시지가를 반영하면 순위가 바뀔 수 있다. "단가 민감도" 절을 함께 본다.</li>
 <li>기존 지하시설의 높이는 역별 실측 심도를 보간하거나 평균 심도로 추정한 값이다.</li>
 <li>하천 여유고는 계획홍수위가 아니라 지형 자료(SRTM)의 수면 높이를 기준으로 한다.</li>
 <li>선형 기준은 「철도의 건설기준에 관한 규정」(국토교통부고시 제2025-244호)을 따른다. 종곡선은 완화곡선을 피해 두며, 부득이하게 겹치는 것은 콘크리트도상에서만 허용한다(제11조 5항). 자갈도상인 일반철도는 겹치면 위반으로 표시한다. 터널과 교량 단가는 200km/h 를 넘는 단면의 자료가 없어 모든 등급에 같은 값을 쓰므로, 준고속철도와 고속철도 사업비는 실제보다 적을 수 있다.</li>
@@ -144,6 +149,82 @@ def _cost_chart(entries) -> str:
     return (f'<div class="legend">{legend}</div><div class="scroll">'
             f'<svg viewBox="0 0 {left + width + 90} {height}" class="wide" role="img" '
             f'aria-label="대안별 사업비 구성">{"".join(parts)}</svg></div>')
+
+
+def _sensitivity(s) -> str:
+    if not s or not s["factors"]:
+        return ""
+    percent = f'{s["spread"]:.0%}'
+    shares = ""
+    if len(s["compared"]) > 1:
+        shares = ('<h3>임시값이 한꺼번에 달라질 때 가장 싼 대안</h3><div class="scroll"><table class="list"><thead><tr>'
+                  + "".join(f"<th>대안 {i}</th>" for i in s["compared"]) + "</tr></thead><tbody><tr>"
+                  + "".join(f'<td class="num">{percent_text(s["shares"][i])}</td>' for i in s["compared"])
+                  + "</tr></tbody></table></div>")
+    return (f'<h2>단가 민감도</h2><section class="lead">{"".join(f"<p>{t}</p>" for t in s["summary"])}</section>'
+            f'<h3 class="gap">대안 {s["leader"]}의 사업비 변화</h3>{_tornado(s)}'
+            f'{_sensitivity_table(s, percent) if len(s["compared"]) > 1 else ""}{shares}'
+            '<p class="sub">찾은 대안의 선형과 정거장 위치를 그대로 두고 단가만 바꾼 결과다. 단가가 다르면 탐색에서 '
+            '다른 노선이 나올 수 있다. NATM 최소 깊이는 이보다 얕은 터널을 비싼 개착 공법으로 보는 경계다. 탐색이 '
+            '터널 깊이를 이 값에 맞추므로 노선을 고정한 계산은 영향이 과장된다. 그래서 그래프와 1위 비율에서 뺐다. '
+            '토공 기준 높이는 '
+            '이 높이까지 추가 토공비가 없다고 보는 값이다. 하천 여유고와 기존 시설 이격 같은 설계 조건의 임시값은 바꾸지 않았다. '
+            f'±{percent}는 모든 항목에 똑같이 준 가정이며 실제 오차 범위가 아니다. '
+            '한꺼번에 바꿀 때는 항목마다 이 범위에서 고르게, 서로 관계없이 달라진다고 보았다.</p>')
+
+
+def _tornado(s) -> str:
+    """항목별 가로 막대. 가운데가 지금 단가다."""
+    percent, first = f'{s["spread"]:.0%}', s["leader"]
+    center, reach, row = 470, 230, 28
+    shown = [f for f in s["factors"]
+             if not f["boundary"] and max(abs(f["low"][first]), abs(f["high"][first])) >= 100]
+    most = max((abs(f[side][first]) for f in shown for side in ("low", "high")), default=1.0)
+    parts = []
+    for n, f in enumerate(shown):
+        y = n * row + 6
+        mark = " (임시)" if f["provisional"] else ""
+        parts.append(f'<text x="0" y="{y + 14}">{f["name"]}{mark}</text>')
+        ends = {False: 0.0, True: 0.0}       # 왼쪽, 오른쪽에서 가장 먼 막대
+        for side, sign, slot in (("low", "-", 1), ("high", "+", 2)):
+            value = f[side][first]
+            w = abs(value) / most * reach
+            if w >= 0.5:
+                tip = html.escape(f'{f["name"]} {sign}{percent}: {_signed(value)}')
+                x = center + 1 if value > 0 else center - 1 - w
+                parts.append(f'<rect class="s{slot}" x="{x:.1f}" y="{y}" width="{w:.1f}" height="18" '
+                             f'rx="2" data-tip="{tip}"/>')
+            if abs(value) >= abs(ends[value > 0]):
+                ends[value > 0] = value
+        for right, value in ends.items():
+            if abs(value) >= 50:
+                x = center + (1 if right else -1) * (abs(value) / most * reach + 7)
+                parts.append(f'<text class="tick" x="{x:.1f}" y="{y + 13}" '
+                             f'text-anchor="{"start" if right else "end"}">{_signed(value)}</text>')
+    height = len(shown) * row + 6
+    parts.append(f'<line class="grid" x1="{center}" x2="{center}" y1="0" y2="{height}"/>')
+    return (f'<div class="legend"><span><i class="s1"></i>{percent} 낮출 때</span>'
+            f'<span><i class="s2"></i>{percent} 높일 때</span></div><div class="scroll">'
+            f'<svg viewBox="0 0 {center + reach + 90} {height}" class="wide" role="img" '
+            f'aria-label="단가를 바꿀 때 대안 {first}의 사업비 변화">{"".join(parts)}</svg></div>')
+
+
+def _sensitivity_table(s, percent) -> str:
+    def cell(leader):
+        text = f"대안 {leader}"
+        return f'<td class="num">{text if leader == s["leader"] else f"<b>⚠ {text}</b>"}</td>'
+    rows = "".join(
+        f'<tr><td>{f["name"]}</td><td>{"임시 (경계값)" if f["boundary"] else "임시" if f["provisional"] else "지침"}</td>'
+        f'{cell(f["low_leader"])}{cell(f["high_leader"])}<td>'
+        + (", ".join(f'약 {w["ratio"]:.2f}배부터 대안 {w["leader"]}' for w in f["switches"]) or "-") + "</td></tr>"
+        for f in s["factors"])
+    return ('<h3 class="gap">가장 싼 대안이 바뀌는 지점</h3><div class="scroll"><table class="list"><thead><tr><th>항목</th>'
+            f'<th>근거</th><th>{percent} 낮출 때 1위</th><th>{percent} 높일 때 1위</th><th>바뀌는 지점</th></tr></thead>'
+            f'<tbody>{rows}</tbody></table></div>')
+
+
+def _signed(million) -> str:
+    return f"{million / 100:+,.0f}억원"
 
 
 def _bar(x, y, w, slot, tip, rounded) -> str:

@@ -14,7 +14,7 @@ from pathlib import Path
 
 import settings
 from core.bve.bve_process import BVEProcess
-from core.run import run_process, straight_distance
+from core.run import run_process, straight_legs
 from core.standards import load_standard
 from ga.candidate import Candidate
 from gis.crossings import analyze_route
@@ -41,7 +41,7 @@ class ProcessResult:
 def compute(start, end, n_candidates, n_generations, top_n, chain,
             line_class: str | None = None,
             station_count: int | None = None, platform_length: float | None = None,
-            max_grade: float | None = None) -> ProcessResult:
+            max_grade: float | None = None, vias=()) -> ProcessResult:
     """
     현장 지도 준비 + GA 실행 + 결과 포맷팅. 결과 파일은 만들지 않는다.
 
@@ -50,14 +50,18 @@ def compute(start, end, n_candidates, n_generations, top_n, chain,
         station_count: 시종점을 포함한 정거장 수
         platform_length: 승강장 길이 (m)
         max_grade: 최급기울기 (‰)
+        vias: 지정 정거장의 (위도, 경도). 모든 대안이 이 순서대로 지난다
     Raises:
         core.standards.OptionError: 설계 조건이 잘못되었을 때
     """
+    if vias and station_count is None:
+        station_count = len(vias) + 2
     standard = load_standard(
         line_class, station_count, platform_length,
-        None if max_grade is None else max_grade / 1000).for_distance(straight_distance(start, end))
-    site = load_site(start, end)
-    results = run_process(start, end, n_candidates, n_generations, chain, site, standard)
+        None if max_grade is None else max_grade / 1000).for_distance(
+            *straight_legs(start, *vias, end))
+    site = load_site(start, end, vias)
+    results = run_process(start, end, n_candidates, n_generations, chain, site, standard, vias)
     top = format_top10(results, top_n)
     if site is not None:
         for entry, cand in zip(top, feasible_top(results, top_n), strict=True):
@@ -65,13 +69,13 @@ def compute(start, end, n_candidates, n_generations, top_n, chain,
     return ProcessResult(top=top, raw=results)
 
 
-def load_site(start, end) -> SiteMap | None:
+def load_site(start, end, vias=()) -> SiteMap | None:
     """OSM 현장 지도. pbf 를 지정하지 않았으면 None."""
     pbf = settings.osm_pbf()
     if pbf is None:
         logger.warning("ROUTEOPT_OSM_PBF 미지정: 하천, 도로, 건물을 고려하지 않습니다")
         return None
-    return SiteMap.around(pbf, start, end, SrtmDEM30())
+    return SiteMap.around(pbf, start, end, SrtmDEM30(), vias)
 
 
 # ------------------------------------------------------------------
@@ -111,7 +115,7 @@ def run_main_process(start, end, n_candidates, n_generations, top_n, chain,
     로컬 파이프라인: 계산 → 엑셀 → 시각화 → BVE.
 
     Args:
-        options: 노선 등급과 설계 조건 (compute 참고)
+        options: 노선 등급, 설계 조건, 지정 정거장 (compute 참고)
         output_dir: 출력 디렉토리 (기본: OS 임시 디렉토리/mapviz)
     """
     result = compute(start, end, n_candidates, n_generations, top_n, chain, **options)
@@ -124,7 +128,8 @@ def run_main_process(start, end, n_candidates, n_generations, top_n, chain,
         result.top, start, end, top_n, output_dir / "candidate_routes.html"
     )
     if result.top:
-        export_comparison_report(result.top, start, end, output_dir / "comparison_report.html")
+        export_comparison_report(result.top, start, end, output_dir / "comparison_report.html",
+                                 options.get("vias", ()))
     run_bve(result.raw)
 
     return result.top

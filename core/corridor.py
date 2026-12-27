@@ -19,6 +19,7 @@ from core.profile_optimizer import height_table
 from core.profilecreator import MIN_COVER
 from core.sections import SiteSamples
 from core.stops import structure_cost
+from core.waypoints import guide_length
 from xref.utils.coordinate_utils import convert_coordinates
 
 logger = logging.getLogger(__name__)
@@ -36,15 +37,17 @@ _MOVES = [(dr, dc) for dr in range(-2, 3) for dc in range(-2, 3) if math.gcd(dr,
 
 
 class CorridorFinder:
-    def __init__(self, start, end, dem, site, costs):
+    def __init__(self, start, end, dem, site, costs, vias=()):
         """
         Args:
             start, end: TM 좌표
             site: gis.site.SiteMap 또는 None
+            vias: 지정 정거장의 TM 좌표. 회랑은 이곳을 차례로 지난다
         """
         self.start, self.end = np.asarray(start, float), np.asarray(end, float)
-        self.distance = math.dist(start, end)
-        west, south, east, north = study_area(start, end)
+        self.guide = [self.start, *(np.asarray(v, float) for v in vias), self.end]
+        self.distance = guide_length(self.guide)
+        west, south, east, north = study_area(*self.guide)
         area = (east - west) * (north - south)
         self.cell = max(MIN_CELL, math.ceil(math.sqrt(area / MAX_CELLS) / 10) * 10)
         self.x0, self.y0 = west, north
@@ -85,14 +88,16 @@ class CorridorFinder:
         """서로 다른 회랑의 중심선(TM). 싼 순서."""
         n = len(self.centers)
         price = self.price.copy()
-        ends = [self._cell_of(p) for p in (self.start, self.end)]
+        marks = [self._cell_of(p) for p in self.guide]
         paths = []
         for _ in range(count):
-            cells = self._shortest(price, *ends)
-            if cells is None:
+            legs = [self._shortest(price, a, b) for a, b in zip(marks, marks[1:])]
+            if any(cells is None for cells in legs):
                 break
-            paths.append(np.vstack([self.start, self.centers[cells[1:-1]], self.end]))
-            price *= np.tile(self._reuse(cells), 2)
+            paths.append(np.vstack([self.start, *(
+                part for cells, end in zip(legs, self.guide[1:])
+                for part in (self.centers[cells[1:-1]], end))]))
+            price *= np.tile(self._reuse(sum(legs, [])), 2)
         logger.info("회랑 %d개 (격자 %.0fm, %d칸)", len(paths), self.cell, n)
         return paths
 
@@ -102,13 +107,14 @@ class CorridorFinder:
         return row * self.shape[1] + col
 
     def _reuse(self, cells) -> np.ndarray:
-        """이미 쓴 회랑 주변의 비용 배율. 시종점 근처는 어차피 겹치므로 그대로 둔다."""
+        """이미 쓴 회랑 주변의 비용 배율. 시종점과 지정 정거장 근처는 어차피 겹치므로 그대로 둔다."""
         free = np.ones(self.shape, bool)
         free.ravel()[cells] = False
         away = distance_transform_edt(free, sampling=self.cell).ravel()
         near = away < REUSE_WIDTH * separation(self.distance)
-        for p in (self.start, self.end):
-            near &= np.hypot(*(self.centers - p).T) > 0.1 * self.distance
+        for p in self.guide:
+            near &= (np.hypot(*(self.centers - p).T)
+                     > 0.1 * self.distance / (len(self.guide) - 1))
         return np.where(near, REUSE_FACTOR, 1.0)
 
     def _shortest(self, price, start, end) -> list[int] | None:
@@ -148,10 +154,10 @@ class CorridorFinder:
         return path[::-1]
 
 
-def study_area(start, end) -> tuple[float, float, float, float]:
-    """후보 노선이 벗어날 수 있는 폭만큼 여유를 둔 범위 (TM)."""
-    pts = np.array([start, end], dtype=float)
-    margin = max(3000.0, 0.35 * math.dist(start, end))
+def study_area(*points) -> tuple[float, float, float, float]:
+    """시점, 지정 정거장, 종점을 잇는 후보 노선이 벗어날 수 있는 폭만큼 여유를 둔 범위 (TM)."""
+    pts = np.array(points, dtype=float)
+    margin = max(3000.0, 0.35 * math.dist(points[0], points[-1]))
     return (*(pts.min(axis=0) - margin), *(pts.max(axis=0) + margin))
 
 

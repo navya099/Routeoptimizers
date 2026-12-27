@@ -112,6 +112,7 @@ class TestGeneticAlgorithm(unittest.TestCase):
         class Route:
             def __init__(self, bulge):
                 self.tm_coords = [(0, 0), (6000, bulge), (12000, 0)]
+                self.direct_distance = 12000.0
 
         ga = GeneticAlgorithm(self.START, self.END, n_candidates=20, dem=FakeDem())
         ga.population = [Candidate(None, Route(i), Evaluation(100.0 - i)) for i in range(19)]

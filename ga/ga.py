@@ -1,22 +1,27 @@
 # ga/ga.py
 import logging
+import math
 import random
 from dataclasses import replace
 
 import numpy as np
 
 from core.corridor import CorridorFinder, simplify
+from core.curveadjuster import turns
 from core.costs import with_strict_penalties
 from core.evaluate import Evaluator, HARD_PENALTY
 from core.plan_creator import PlanCreator
-from core.route_builder import RouteBuilder, progress
-from core.standards import Standard, load_standard
+from core.route_builder import RouteBuilder
+from core.standards import OptionError, Standard, load_standard
+from core.waypoints import smooth_ips
 from ga.candidate import Candidate
 from ga.diversity import group
 from ga.genes import Genes, crossover, drop_sharp_ips, fit_plan, mutate_plan, mutate_profile
 from xref.utils.coordinate_utils import convert_coordinates
 
 MAX_CORRIDORS = 5
+SMOOTH_SHARE = 0.3           # 무작위 후보 가운데, 지정 정거장을 부드럽게 잇는 후보의 비율
+MAX_TRIES = 10                # 지정 정거장을 지나는 평면이 나올 때까지 다시 만드는 횟수
 CORRIDOR_SHARE = 0.3          # 초기 후보 가운데 회랑을 따르는 비율
 STRICT_FACTOR = 20.0          # 조건 우선 탐색에서 벌점에 곱하는 값
 CORRIDOR_RADIUS = 2000.0      # 회랑 후보의 희망 반경 (m). 이웃 곡선과 겹치면 줄어든다
@@ -28,7 +33,7 @@ class GeneticAlgorithm:
     def __init__(self, start, end, n_candidates=30, n_generations=20, chain=40,
                  elite_ratio=0.2, mutation_rate=0.3, dem=None, site=None,
                  mutation_distance=500.0, mutation_height=40.0, tournament_size=3,
-                 standard: Standard | None = None):
+                 standard: Standard | None = None, vias=()):
         self.start = start
         self.end = end
         self.n_candidates = n_candidates
@@ -40,7 +45,14 @@ class GeneticAlgorithm:
         self.tournament_size = tournament_size
 
         self.standard = standard or load_standard()
-        self.builder = RouteBuilder(dem, chain, site, standard=self.standard)
+        # 시점, 지정 정거장, 종점 (위도, 경도)
+        self.guide = (start, *vias, end)
+        tm = convert_coordinates([(p[1], p[0]) for p in self.guide], 4326, 5186)
+        self.guide_tm = tuple((float(x), float(y)) for x, y in tm)
+        self.vias = self.guide_tm[1:-1]
+        # 지정 정거장에서 크게 꺾이는 노선은 급한 IP 도 필요하다
+        self.sharpest = min(120.0, 60.0 + math.degrees(max(turns(self.guide_tm), default=0.0)))
+        self.builder = RouteBuilder(dem, chain, site, standard=self.standard, vias=self.vias)
         self.evl = Evaluator(self.standard)
         self.ac = PlanCreator()
         self.population: list[Candidate] = []
@@ -48,18 +60,53 @@ class GeneticAlgorithm:
     def initialize_population(self):
         """최소비용 회랑을 따르는 후보와 무작위 후보. 종단은 평가할 때 최적화된다."""
         self.population = [Candidate(g) for g in self._corridor_genes(round(self.n_candidates * CORRIDOR_SHARE))]
+        failed = 0
         while len(self.population) < self.n_candidates:
-            ip, angles = self.ac.generate_ip_linestring(self.start, self.end)
-            self.population.append(Candidate(fit_plan(
-                Genes(tuple(ip.coords), tuple(self.ac.calculate_radius_list(angles))),
-                self.standard)))
+            genes = self._random_genes()
+            if genes is not None:
+                self.population.append(Candidate(genes))
+            elif self.population:
+                self.population.append(Candidate(random.choice(self.population).genes))
+            else:
+                failed += 1
+                if failed >= MAX_TRIES:
+                    raise OptionError(
+                        f"지정한 정거장을 {self.standard.name} 최소곡선반경 "
+                        f"{self.standard.min_radius:,.0f} m 로 이을 수 없습니다. 정거장 위치를 옮기거나 "
+                        "줄이거나, 설계속도가 낮은 등급을 고르세요")
+
+    def _random_genes(self) -> Genes | None:
+        """구간(시점, 지정 정거장, 종점 사이)마다 무작위로 만든 IP 를 이은 유전자. 지정 정거장을 지나지 못하면 None."""
+        for attempt in range(MAX_TRIES):
+            if self.vias and (attempt or random.random() < SMOOTH_SHARE):
+                middle = smooth_ips(self.guide_tm)
+                radius = random.uniform(1.0, 3.0) * self.standard.min_radius
+                fitted = self._fit(Genes((self.guide_tm[0], *middle, self.guide_tm[-1]),
+                                         (radius,) * len(middle)))
+                if fitted is not None:
+                    return fitted
+            ips, radii = [self.guide_tm[0]], []
+            for a, b in zip(self.guide, self.guide[1:]):
+                line, angles = self.ac.generate_ip_linestring(a, b)
+                ips += line.coords[1:-1]
+                radii += self.ac.calculate_radius_list(angles)
+            genes = Genes((*ips, self.guide_tm[-1]), tuple(radii))
+            fitted = self._fit(genes)
+            if fitted is not None:
+                return fitted
+        return None
+
+    def _fit(self, genes: Genes) -> Genes | None:
+        if self.vias:
+            genes = drop_sharp_ips(genes, self.sharpest)
+        return fit_plan(genes, self.standard, self.vias)
 
     def _corridor_genes(self, count: int) -> list[Genes]:
         """회랑마다 IP 를 성기게/촘촘하게 둔 유전자. 회랑의 순위대로 섞어 count 개."""
         if count < 1:
             return []
-        ends = convert_coordinates([(p[1], p[0]) for p in (self.start, self.end)], 4326, 5186)
-        finder = CorridorFinder(*ends, self.builder.dem, self.builder.site, self.builder.costs)
+        finder = CorridorFinder(self.guide_tm[0], self.guide_tm[-1], self.builder.dem,
+                                self.builder.site, self.builder.costs, self.vias)
         paths = finder.find(min(MAX_CORRIDORS, count))
         radius = max(CORRIDOR_RADIUS, 1.5 * self.standard.min_radius)
         min_leg = max(700.0, 0.5 * self.standard.min_radius)
@@ -67,9 +114,10 @@ class GeneticAlgorithm:
         for tolerance in (0.015, 0.008, 0.03):
             for path in paths:
                 ips = simplify(path, tolerance * finder.distance, min_leg)
-                genes = fit_plan(drop_sharp_ips(Genes(ips, (radius,) * (len(ips) - 2))),
-                                 self.standard)
-                if genes not in out:
+                genes = fit_plan(
+                    drop_sharp_ips(Genes(ips, (radius,) * (len(ips) - 2)), self.sharpest),
+                    self.standard, self.vias)
+                if genes is not None and genes not in out:
                     out.append(genes)
         return out[:count]
 
@@ -81,10 +129,9 @@ class GeneticAlgorithm:
         if route is not None:
             candidate.genes = self._repaired(genes, route)
 
-    @staticmethod
-    def _repaired(genes: Genes, route) -> Genes:
+    def _repaired(self, genes: Genes, route) -> Genes:
         """실제로 만들어진 종단과 반경을 유전자에 되돌려, 다음 변이가 거기서 출발하게 한다."""
-        axis = progress(route.tm_coords, genes.ips[0], genes.ips[-1])
+        axis = self.builder.progress(route.tm_coords, route.stations, route.via_stations)
         (_, first), *middle, (_, last) = route.pvis
         vips = ((0.0, first),
                 *((float(np.interp(sta, route.stations, axis)), elev) for sta, elev in middle),
@@ -127,7 +174,14 @@ class GeneticAlgorithm:
                 for p1, p2 in zip(parents[::2], parents[1::2])]
 
     def _breed(self, a: Genes, b: Genes) -> Genes:
-        genes = crossover(a, b)
+        for _ in range(MAX_TRIES):
+            genes = self._offspring(a, b)
+            if genes is not None:
+                return genes
+        return a        # 지정 정거장을 지나는 자손을 만들지 못했다
+
+    def _offspring(self, a: Genes, b: Genes) -> Genes | None:
+        genes = crossover(a, b, self.vias)
         # 평면과 종단을 늘 함께 바꾸면 좋은 쪽까지 망가지므로 하나 또는 둘 다
         kind = random.choice(("plan", "profile", "both"))
         if kind != "profile":
@@ -135,7 +189,7 @@ class GeneticAlgorithm:
                                 self.standard.min_radius)
         if kind != "plan":
             genes = mutate_profile(genes, self.mutation_height)
-        return fit_plan(drop_sharp_ips(genes), self.standard)
+        return fit_plan(drop_sharp_ips(genes, self.sharpest), self.standard, self.vias)
 
     def evolve(self, seed: int | None = None):
         if seed is not None:

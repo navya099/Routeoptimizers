@@ -25,6 +25,7 @@ START, END = (37.5665, 126.9780), (37.4870, 127.1000)
 class FakeRoute:
     def __init__(self, bulge):
         self.tm_coords = [(0.0, 0.0), (6000.0, float(bulge)), (12000.0, 0.0)]
+        self.direct_distance = 12000.0
 
 
 def candidate(fitness, bulge, violations=None):

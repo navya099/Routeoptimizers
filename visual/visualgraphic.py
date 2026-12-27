@@ -183,7 +183,7 @@ def _add_stops(group, stops) -> None:
             location=[s["lat"], s["lon"]], radius=10, color="black", weight=3,
             fill=True, fill_color="white", fill_opacity=1,
             popup=folium.Popup(
-                f"정거장 {s['name']} ({s['kind']})<br>STA {s['station']:.0f} m<br>"
+                f"정거장 {s['name']} ({s['kind']}{', 위치 지정' if s.get('fixed') else ''})<br>STA {s['station']:.0f} m<br>"
                 f"계획고-지반고 {s['height']:.1f} m<br>{_fmt_eok(s['cost'])}", max_width=250),
         ).add_to(group)
 

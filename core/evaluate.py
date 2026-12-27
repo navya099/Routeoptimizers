@@ -3,7 +3,7 @@
 총사업비 평가.
 
 적합도 = 100 x 기준 사업비 / (총사업비 + 벌점).
-기준은 시점과 종점을 잇는 일반부 직선 토공 노선이라 세대가 바뀌어도 점수를 비교할 수 있다.
+기준은 시점과 종점(지정 정거장이 있으면 그곳을 거쳐)을 잇는 일반부 직선 토공 노선이라 세대가 바뀌어도 점수를 비교할 수 있다.
 """
 import math
 from dataclasses import dataclass, field
@@ -120,7 +120,8 @@ class Evaluator:
         if route is None or self._violates_limits(route):
             return Evaluation(HARD_PENALTY, constraints_ok=False)
 
-        stops = place_stops(route.stations, route.sections, self.costs, route.curves)
+        stops = place_stops(route.stations, route.sections, self.costs, route.curves,
+                            route.via_stations)
         breakdown = self._breakdown(route, stops)
         cost = sum(breakdown.values())
         penalty, violations = self._violations(route, stops)
@@ -135,7 +136,7 @@ class Evaluator:
         return any(abs(g) > limit + 1e-6 for (_, g), limit in zip(route.grades, limits))
 
     def _baseline(self, route: Route) -> float:
-        km = math.dist(route.tm_coords[0], route.tm_coords[-1]) / 1000
+        km = route.direct_distance / 1000
         station = self.costs.station
         return (km * (self.costs.per_km.earthwork[0] + track_per_km(self.costs))
                 + float(structure_cost(5.0, False, False, False, station)) * station.count

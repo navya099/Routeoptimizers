@@ -51,7 +51,7 @@ def format_top10(population: list[Candidate], top_n: int) -> list[dict]:
 
 def _format_stop(route: Route, stop: Stop) -> dict:
     lon, lat = route.wgs_at(stop.station)
-    return {"name": stop.name, "station": stop.station, "kind": stop.kind,
+    return {"name": stop.name, "station": stop.station, "kind": stop.kind, "fixed": stop.fixed,
             "radius": None if math.isinf(stop.radius) else float(stop.radius),   # 승강장이 걸친 곡선
             "height": stop.height, "cost": round(stop.cost, 1), "lat": lat, "lon": lon}
 
@@ -78,6 +78,7 @@ def _format(index: int, cand: Candidate) -> dict:
                  "최급기울기": route.standard.max_grade * 1000,
                  "최소종곡선반경": route.standard.vertical_radius,
                  "정거장수": route.standard.costs.station.count,
+                 "지정정거장수": len(route.vias),
                  "여객전용": route.standard.passenger_only,
                  "승강장길이": route.standard.costs.station.platform_length},
         "판정": NEEDS_WORK if evaluation.violations else COMPLIANT,

@@ -31,13 +31,14 @@ def turns(coords) -> list[float]:
     return [abs(math.remainder(b - a, math.tau)) for a, b in zip(azimuths, azimuths[1:])]
 
 
-def fit_curves(coords, radii, standard: Standard) -> tuple[list[float] | None, int | None]:
+def fit_curves(coords, radii, standard: Standard, room=None) -> tuple[list[float] | None, int | None]:
     """
     곡선 사이에 standard.min_element 이상, 시종점에 승강장 길이 이상의 직선이 남도록 반경을 정한다.
 
     Args:
         coords: BP, IP..., EP. 모든 IP 는 교각이 0 이 아니어야 한다
         radii: IP 별 희망 반경
+        room: IP 별로 쓸 수 있는 접선 길이. 생략하면 이웃 곡선만 피한다
     Returns:
         (반경, None). 배치할 수 없으면 (None, 빼면 도움이 되는 중간 IP 의 번호)
     """
@@ -59,6 +60,12 @@ def fit_curves(coords, radii, standard: Standard) -> tuple[list[float] | None, i
             if not free:
                 return None, min(sides, key=lambda i: turn[i]) if sides else None
             i = max(free, key=lambda i: radii[i])
+            radii[i] = max(lowest[i], math.floor(radii[i] * 0.9 / ROUND_TO) * ROUND_TO)
+            tangents[i] = tangent_length(radii[i], standard.spiral_length(radii[i]), turn[i])
+    for i, limit in enumerate(room or ()):
+        while tangents[i] > limit:
+            if radii[i] <= lowest[i]:
+                return None, i
             radii[i] = max(lowest[i], math.floor(radii[i] * 0.9 / ROUND_TO) * ROUND_TO)
             tangents[i] = tangent_length(radii[i], standard.spiral_length(radii[i]), turn[i])
     return radii, None

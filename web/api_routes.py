@@ -18,6 +18,7 @@ api = Blueprint("api", __name__)
 MAX_CANDIDATES = 200
 MAX_GENERATIONS = 500
 MAX_CHAIN = 100
+MAX_VIAS = 20
 MIN_CANDIDATES = 3
 MIN_GENERATIONS = 1
 
@@ -85,6 +86,14 @@ def compute_route():
     if start == end:
         return _error("'start' and 'end' must differ")
 
+    vias = data.get("vias") or []
+    if not isinstance(vias, list) or len(vias) > MAX_VIAS:
+        return _error(f"'vias' must be a list of up to {MAX_VIAS} [lat, lon]")
+    try:
+        vias = [_parse_coord(v) for v in vias]
+    except ValueError as e:
+        return _error(f"each of 'vias' {e}")
+
     line_class = data.get("line_class", DEFAULT_CLASS)
     if line_class not in class_names():
         return _error(f"'line_class' must be one of {', '.join(class_names())}")
@@ -92,6 +101,7 @@ def compute_route():
     try:
         options = {
             "line_class": line_class,
+            "vias": vias,
             "station_count": _parse_option(data, "station_count", int),
             "platform_length": _parse_option(data, "platform_length", float),
             "max_grade": _parse_option(data, "max_grade", float),
@@ -139,5 +149,5 @@ def compute_route():
         logger.exception("compute 실패")
         return jsonify(error="internal_error"), 500
 
-    report = render_comparison_report(result.top, start, end) if result.top else None
+    report = render_comparison_report(result.top, start, end, vias) if result.top else None
     return jsonify(result=result.top, report=report)

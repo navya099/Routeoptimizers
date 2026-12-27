@@ -14,6 +14,7 @@ from myalignment.utils import CurveDirection
 
 from core.sections import Sections
 from core.standards import Standard, load_standard
+from core.waypoints import guide_length
 
 
 @dataclass(frozen=True)
@@ -73,6 +74,13 @@ class Route:
     sections: Sections
     crossings: list[tuple[float, str]] = field(default_factory=list)   # (측점, 단가 이름)
     standard: Standard = field(default_factory=load_standard)
+    vias: tuple[tuple[float, float], ...] = ()       # 지정 정거장 (TM)
+    via_stations: tuple[float, ...] = ()             # 그 측점
+
+    @property
+    def direct_distance(self) -> float:
+        """시점, 지정 정거장, 종점을 잇는 직선거리 (m)."""
+        return guide_length([self.tm_coords[0], *self.vias, self.tm_coords[-1]])
 
     def alignment_with_ground(self) -> Alignment:
         """지반 종단(EG)까지 갖춘 alignment. 외부로 내보낼 때 쓴다."""

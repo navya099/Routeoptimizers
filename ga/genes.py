@@ -17,8 +17,10 @@ from core.linestringprocessor import LineStringProcessor
 from core.curveadjuster import fit_curves, smallest_radius, turns
 from core.route_builder import drop_straight_ips, progress
 from core.standards import Standard
+from core.waypoints import PASS_TOLERANCE, locate, plan_progress, straight_room, thread
 
 MAX_RADIUS = 20000.0
+MAX_THREADS = 30             # 지정 정거장을 지나는 평면을 만들어 보는 횟수
 VIPS_PER_CHANGE = 15         # 긴 노선은 VIP 이 개수마다 한 번씩 더 변이
 
 
@@ -33,15 +35,16 @@ class Genes:
             raise ValueError(f"길이 불일치: 반경 {len(self.radii)}개, IP {len(self.ips) - 2}개")
 
 
-def crossover(a: Genes, b: Genes) -> Genes:
-    """축 위의 한 지점에서 앞은 a, 뒤는 b 를 이어 붙인다."""
+def crossover(a: Genes, b: Genes, vias=()) -> Genes:
+    """축 위의 한 지점에서 앞은 a, 뒤는 b 를 이어 붙인다. vias: 지정 정거장."""
     cut = random.random()
     start, end = a.ips[0], a.ips[-1]
 
     def split(genes, side):
         if len(genes.ips) == 2:
             return []
-        p = progress(genes.ips[1:-1], start, end)
+        p = (plan_progress(genes.ips, vias)[1:-1] if vias
+             else progress(genes.ips[1:-1], start, end))
         return [(ip, r) for ip, r, u in zip(genes.ips[1:-1], genes.radii, p) if side(u)]
 
     mid = split(a, lambda u: u < cut) + split(b, lambda u: u >= cut)
@@ -51,32 +54,61 @@ def crossover(a: Genes, b: Genes) -> Genes:
     return Genes((start, *(ip for ip, _ in mid), end), tuple(r for _, r in mid), vips)
 
 
-def drop_sharp_ips(genes: Genes) -> Genes:
-    """급하게 꺾이는 IP 를 제거한다."""
+def drop_sharp_ips(genes: Genes, limit: float = 60.0) -> Genes:
+    """limit(도)보다 급하게 꺾이는 IP 를 제거한다."""
     radius_of = dict(zip(genes.ips[1:-1], genes.radii))
     lsp = LineStringProcessor(LineString(genes.ips))
-    lsp.process_linestring()
+    lsp.process_linestring(limit)
     ips = tuple(lsp.linestring.coords)
     return Genes(ips, tuple(radius_of[ip] for ip in ips[1:-1]), genes.vips)
 
 
-def fit_plan(genes: Genes, standard: Standard) -> Genes:
+def fit_plan(genes: Genes, standard: Standard, vias=()) -> Genes | None:
     """
     등급 기준의 곡선이 모두 들어갈 때까지 IP 를 빼고 반경을 조정한다.
 
     조금만 꺾여서, 곡선 최소 길이를 지키려면 MAX_RADIUS 를 넘겨야 하는 IP 도 뺀다.
+
+    Args:
+        vias: 지정 정거장 (TM). 승강장이 직선으로 이곳을 지나게 한다
+    Returns:
+        지정 정거장을 지나는 평면을 만들지 못하면 None
     """
     ips, radii = genes.ips, genes.radii
+    half = standard.costs.station.platform_length / 2
+    clearance = half + standard.spiral_length(standard.min_radius) + standard.min_element / 2
+    tries = 0
     while True:
+        if vias:
+            tries += 1
+            if tries > MAX_THREADS:
+                return None
+            ips, radii = thread(ips, radii, vias, clearance, 1.5 * standard.min_radius)
         coords, radii = drop_straight_ips(ips, radii)
+        room = straight_room(coords, vias, half)
         flat = next((i for i, turn in enumerate(turns(coords))
                      if smallest_radius(turn, standard) > MAX_RADIUS), None)
         fitted, blocking = ((None, flat) if flat is not None
-                            else fit_curves(coords, radii, standard))
+                            else fit_curves(coords, radii, standard, room))
+        if fitted is not None and vias and max(locate(coords, vias)[2]) > PASS_TOLERANCE:
+            return None
         if fitted is not None or blocking is None:
             return Genes(tuple(coords), tuple(fitted or radii), genes.vips)
+        if flat is None and math.isfinite(room[blocking]) and random.random() < 0.5:
+            # 지정 정거장 앞뒤의 곡선을 다리를 따라 더 멀리 옮겨 본다
+            ips = _push_away(coords, blocking + 1, vias)
+            continue
         ips = (*coords[:blocking + 1], *coords[blocking + 2:])
         radii = [*radii[:blocking], *radii[blocking + 1:]]
+
+
+def _push_away(ips, i: int, vias):
+    """지정 정거장의 다리 끝 IP 를 그 정거장에서 1.5배 멀리 옮긴다."""
+    legs = locate(ips, vias)[0]
+    x, y = next(v for j, v in zip(legs, vias) if i in (j, j + 1))
+    out = list(ips)
+    out[i] = (x + 1.5 * (ips[i][0] - x), y + 1.5 * (ips[i][1] - y))
+    return tuple(out)
 
 
 def mutate_plan(genes: Genes, rate: float, distance: float, min_radius: float) -> Genes:

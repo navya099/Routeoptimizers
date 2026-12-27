@@ -9,7 +9,7 @@ VIP 간격과 계획고 간격을 등급 기준(vip_spacing, level_step)으로 �
 """
 import numpy as np
 
-from core.profilecreator import MIN_COVER
+from core.profilecreator import MIN_COVER, level_blocks
 from core.sections import (
     BRIDGE, EARTH, TUNNEL, Sections,
     classify, is_box, river_excess, section_costs, section_shortfalls, shortfall_prices,
@@ -22,12 +22,13 @@ CLIMB_PRICE = 5.0             # 비용이 같으면 오르내림이 적은 종�
 
 
 def optimize_profile(stations, ground, site, crossings, costs, standard: Standard,
-                     max_terminal_height=15.0, height_step=2.0, curves=()) -> tuple[np.ndarray, np.ndarray] | None:
+                     max_terminal_height=15.0, height_step=2.0, curves=(), fixed=()) -> tuple[np.ndarray, np.ndarray] | None:
     """
     Args:
         site: 구간별 SiteSamples
         crossings: [(측점, 단가 이름)]
         curves: core.route.Curve 목록. 곡선에서는 기울기를 줄이고 승강장을 피한다
+        fixed: 지정 정거장의 측점. 그 자리에 승강장이 들어갈 완만한 구간을 둔다
         height_step: 비용표의 높이 간격 (m). 작을수록 여유고와 이격을 정확히 지킨다
     Returns:
         (VIP 측점, 계획고). 조건을 만족하는 종단이 없거나 노선이 너무 짧으면 None
@@ -37,7 +38,9 @@ def optimize_profile(stations, ground, site, crossings, costs, standard: Standar
     spacing, level_step, max_grade = standard.vip_spacing, standard.level_step, standard.max_grade
     if stations[-1] < 4 * spacing:
         return None
-    vips = _vip_stations(stations[-1], spacing)
+    vips = _vip_stations(stations[-1], spacing, fixed)
+    if vips is None:
+        return None
     levels = np.arange(np.floor((ground.min() - c.max_terminal_depth) / level_step),
                        np.ceil((ground.max() + 40.0) / level_step) + 1) * level_step
     heights = np.arange(HEIGHT_RANGE[0], HEIGHT_RANGE[1] + height_step / 2, height_step)
@@ -56,7 +59,7 @@ def optimize_profile(stations, ground, site, crossings, costs, standard: Standar
     middle = (stations[:-1] + stations[1:]) / 2
     segment = np.searchsorted(vips, middle, side="right") - 1
     mid_ground = (ground[:-1] + ground[1:]) / 2
-    windows = stop_windows(stations[-1], c)
+    windows = stop_windows(stations[-1], c, fixed)
     stop_at = [_stop_table(*pair, levels, rise, stations, mid_ground, site, costs, curves)
                for pair in zip(vips, vips[1:])]
 
@@ -94,7 +97,7 @@ def optimize_profile(stations, ground, site, crossings, costs, standard: Standar
             reached = np.take_along_axis(linked, from_shift[:, :, None], axis=2)[:, :, 0]
 
         center = (vips[i] + vips[i + 1]) / 2
-        window = next((w for w in windows if w[0] <= center <= w[1]), None)
+        window = next((w for w in windows if w[0] - 1e-6 <= center <= w[1] + 1e-6), None)
         skip = reached[0][before, columns] + cost
         done = reached[1][before, columns] + cost
         place = np.full_like(cost, np.inf)
@@ -104,7 +107,7 @@ def optimize_profile(stations, ground, site, crossings, costs, standard: Standar
         best = np.stack([skip, np.where(placed_here, place, done)])
 
         following = (vips[i + 1] + vips[min(i + 2, len(vips) - 1)]) / 2
-        closing = window is not None and following > window[1]
+        closing = window is not None and following > window[1] + 1e-6
         history.append((from_shift, placed_here, closing))
         if closing:       # 창을 나가면 정거장을 둔 경우만 남기고 다음 창을 준비
             best = np.stack([best[1], np.full_like(cost, np.inf)])
@@ -126,12 +129,19 @@ def optimize_profile(stations, ground, site, crossings, costs, standard: Standar
     return vips, levels[path[::-1]]
 
 
-def _vip_stations(length: float, spacing: float) -> np.ndarray:
-    """create_profile 이 그대로 받아들이는 VIP 배치: 양 끝 한 간격은 정거장 구간."""
-    inner = length - 2 * spacing
-    n = max(1, int(inner // spacing))
-    return np.concatenate([
-        [0.0], np.linspace(spacing, length - spacing, n + 1), [length]])
+def _vip_stations(length: float, spacing: float, fixed=()) -> np.ndarray | None:
+    """
+    create_profile 이 그대로 받아들이는 VIP 배치.
+
+    양 끝 한 간격과, 지정 정거장을 가운데 둔 한 간격은 정거장 구간이다. 자리가 없으면 None.
+    """
+    blocks = level_blocks(length, spacing, fixed)
+    if blocks is None:
+        return None
+    out = [blocks[0][0]]
+    for (_, a), (b, _) in zip(blocks, blocks[1:]):
+        out += np.linspace(a, b, max(1, int((b - a) / spacing + 1e-9)) + 1).tolist()
+    return np.array([*out, blocks[-1][1]])
 
 
 def _terminal_ok(levels, ground, station, max_height) -> np.ndarray:

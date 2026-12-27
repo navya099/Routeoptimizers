@@ -101,8 +101,10 @@ def _conclusion(entries) -> str:
                 '모든 대안에 협의나 보완이 필요하며, 위반 구간이 가장 짧은 안을 맨 앞에 두었다. 세대 수를 늘려 다시 탐색하거나 '
                 '시종점 조정을 검토한다.</p></section>')
     best = clean[0]
+    cheapest = best["공사비"] <= min(e["공사비"] for e in clean)
+    reason = "사업비가 가장 적다" if cheapest else "사업비와 이용객 이동시간을 합쳐 가장 유리하다"
     text = (f'<p class="hero">대안 {best["ID"]} · {_eok(best["공사비"])}</p>'
-            f'<p>설정한 조건을 모두 지키는 {len(clean)}개 안 가운데 사업비가 가장 적다. '
+            f'<p>설정한 조건을 모두 지키는 {len(clean)}개 안 가운데 {reason}. '
             f'연장 {best["노선연장"] / 1000:.1f} km, 터널 {best["터널연장"] / 1000:.1f} km, '
             f'교량 {best["교량연장"] / 1000:.1f} km.</p>')
     cheaper = min(flagged, key=lambda e: e["공사비"], default=None)

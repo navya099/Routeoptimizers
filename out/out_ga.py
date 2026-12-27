@@ -115,6 +115,7 @@ def _format(index: int, cand: Candidate) -> dict:
                 "length": v.length, "radius": v.radius,
                 "spiral_overlap": overlaps.get(v.station, 0.0)} for v in route.vertical_curves],
         "fitness": float(evaluation.fitness),
+        "이용객이동시간": round(evaluation.access_time, 1),     # 백만원. 공사비에 들어 있지 않다
         "사업비내역": {k: round(v, 1) for k, v in evaluation.breakdown.items()},
         "정거장목록": [_format_stop(route, stop) for stop in evaluation.stops],
         "조건위반": {k: round(v, 1) for k, v in evaluation.violations.items()},   # 연장 (m)

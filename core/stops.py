@@ -111,6 +111,7 @@ def underground_cost(depth, station) -> np.ndarray:
     깊이별 지하정거장 공사비 (역사 건축 포함).
 
     개착은 표의 범위를 넘으면 마지막 기울기로 늘린다. 터널정거장을 둘 수 있는 깊이에서는 둘 중 싼 쪽이다.
+    터널정거장은 승강장 터널이 길이에, 출입과 환기 시설의 일부가 깊이에 비례한다.
     """
     depth = np.asarray(depth, dtype=float)
     x, long = station.underground_depths, np.asarray(station.underground, dtype=float)
@@ -122,8 +123,20 @@ def underground_cost(depth, station) -> np.ndarray:
     structure = np.interp(depth, x, y) + np.maximum(depth - x[-1], 0.0) * slope
     longer = station.platform_length / station.priced_platform
     cut = structure + longer * station.underground_area * station.underground_building_per_m2
-    cavern = (station.cavern + station.cavern_building) * y[-1] / long[-1]
+    deeper = 1 + station.cavern_depth_share * (depth / station.cavern_access_depth - 1)
+    cavern = longer * (station.cavern + station.cavern_building) + station.cavern_access * deeper
     return np.where(depth >= station.cavern_min_depth, np.minimum(cut, cavern), cut)
+
+
+def access_time_price(height, station) -> np.ndarray:
+    """
+    이용객이 승강장과 지상을 오르내리는 시간의 현재가치 (백만원). 공사비가 아니다.
+
+    지상역에서도 선로를 건너느라 open_cut_depth 만큼은 오르내리므로 그보다 더한 높이만 센다.
+    """
+    climb = np.maximum(np.abs(np.asarray(height, dtype=float)) - station.open_cut_depth, 0.0)
+    hours = climb * station.seconds_per_metre / 3600
+    return hours * station.daily_riders * 365 * station.time_value * station.present_worth / 1e6
 
 
 def excess_depth(height, station) -> np.ndarray:
@@ -161,7 +174,7 @@ def structure_cost(height, under, elevated, urban, station) -> np.ndarray:
 
 
 def station_costs(height, length, site: SiteSamples, costs) -> np.ndarray:
-    """승강장이 놓이는 구간들(length, site)에 높이 height 로 정거장을 둘 때의 공사비와 부지 보상비."""
+    """승강장이 놓이는 구간들(length, site)에 높이 height 로 정거장을 둘 때의 공사비, 부지 보상비, 이용객 이동시간."""
     c = costs.station
     height = np.asarray(height, dtype=float)
     water = site.water.any()
@@ -170,7 +183,7 @@ def station_costs(height, length, site: SiteSamples, costs) -> np.ndarray:
     unusable = water or site.restricted.any()
     return (structure_cost(height, under, elevated, site.urban.mean() > 0.5, c)
             + extra_land(length, site, costs).sum() + unusable * UNUSABLE
-            + excess_depth(height, c) * c.depth_penalty)
+            + excess_depth(height, c) * c.depth_penalty + access_time_price(height, c))
 
 
 def extra_land(length, site: SiteSamples, costs) -> np.ndarray:
@@ -256,7 +269,7 @@ def place_stops(stations, sections: Sections, costs, curves=(), fixed=()) -> lis
             # 지정 정거장은 측점 간격 안에서 승강장이 종곡선에 걸리지 않는 쪽으로 맞춘다
             near = np.flatnonzero(off <= max(off.min(), step if pinned else (high - low) / 2))
             score = (cost + land + excess * 1000 * c.grade_penalty
-                     + excess_depth(height, c) * c.depth_penalty + unusable * UNUSABLE + bend
+                     + excess_depth(height, c) * c.depth_penalty + access_time_price(height, c) + unusable * UNUSABLE + bend
                      + kind_shortfall(wanted, height, water, c) * UNUSABLE
                      + off * 1e-3)[near]     # 조건이 같으면 가운데에 가까운 곳
             i, name = int(near[score.argmin()]), f"중간{k}"

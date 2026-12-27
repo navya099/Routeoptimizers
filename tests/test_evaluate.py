@@ -68,8 +68,9 @@ def test_straight_earthwork_is_the_baseline():
 def test_cost_is_sum_of_breakdown_and_drives_fitness():
     cheap, dear = evaluate(), evaluate(9.0, site(building=np.full((N, len(OFFSETS)), 0.1)))
     assert dear.cost == pytest.approx(sum(dear.breakdown.values()))
-    # 사업비가 k 배면 적합도는 1/k
-    assert dear.fitness / cheap.fitness == pytest.approx(cheap.cost / dear.cost)
+    # 사업비와 이용객 이동시간의 합이 k 배면 적합도는 1/k
+    assert dear.access_time > 0 == cheap.access_time
+    assert dear.fitness / cheap.fitness == pytest.approx(cheap.cost / (dear.cost + dear.access_time))
 
 
 def test_deep_mountain_tunnel_is_valid():

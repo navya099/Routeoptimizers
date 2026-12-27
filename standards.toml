@@ -72,6 +72,7 @@ signal = 1022           # 표 III-97 ATP/ABS
 communication = 499     # 표 III-102 km 당
 
 ["일반철도".costs.station]
+daily_riders = 10000            # [임시] [월곶~판교] EMU230 역당 3천~1만 명, [수서~광주] 모란역 1.2만 명
 surface_building = 5250         # 표 III-86 일반철도 지상 중간역
 elevated_building = 8260        # 표 III-86 일반철도 선하 중간역
 terminal_building = 16620       # 표 III-86 지상 시종단역 21870 과 중간역의 차
@@ -110,6 +111,7 @@ communication = 499
 base_width = 12.3       # 표 III-64
 
 ["준고속철도".costs.station]
+daily_riders = 10000            # [임시] [월곶~판교] EMU230 역당 3천~1만 명, [수서~광주] 모란역 1.2만 명
 count = 2                       # [임시] 역간거리가 길어 시종점만 둔다
 platform_length = 300.0         # [임시] 12량 편성
 surface = [16100, 22500]        # 표 III-81 토공부 간선철도 2홈 4선 [일반부, 도시부]
@@ -152,6 +154,7 @@ communication = 499
 base_width = 13.0       # 표 III-64
 
 ["고속철도".costs.station]
+daily_riders = 10000            # [임시] [월곶~판교] EMU230 역당 3천~1만 명, [수서~광주] 모란역 1.2만 명
 count = 2                       # [임시]
 platform_length = 400.0         # [임시] KTX 20량 편성
 surface = [16100, 22500]

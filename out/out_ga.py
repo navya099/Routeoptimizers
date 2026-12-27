@@ -83,6 +83,7 @@ def _format(index: int, cand: Candidate) -> dict:
         "ID": index,      # 대안 번호. 1 부터
         "등급": {"이름": route.standard.name, "설계속도": route.standard.speed,
                  "최소곡선반경": route.standard.min_radius,
+                 "역앞뒤곡선반경": route.standard.station_radius,
                  "최급기울기": route.standard.max_grade * 1000,
                  "최소종곡선반경": route.standard.vertical_radius,
                  "정거장수": route.standard.costs.station.count,
@@ -105,6 +106,7 @@ def _format(index: int, cand: Candidate) -> dict:
         "평면곡선": [{"start": c.bc_sta - c.spiral, "end": c.ec_sta + c.spiral,
                   "direction": "좌" if c.signed_radius < 0 else "우", "radius": c.radius,
                   "spiral": c.spiral, "cant": c.cant,
+                  "speed": math.floor(route.standard.speed_at(c.radius) / 5 + 1e-9) * 5,
                   "deficiency": round(route.standard.deficiency(c.radius), 1)}
                  for c in route.curves],
         "완화곡선겹침수": len(overlaps),

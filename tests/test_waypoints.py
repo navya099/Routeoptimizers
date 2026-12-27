@@ -1,6 +1,7 @@
 """지정 정거장을 지나는 노선."""
 import math
 import random
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -101,7 +102,12 @@ def test_every_alternative_stops_at_designated_places(name, layout):
         for v in c.route.via_stations:
             assert all(v + half <= k.bc_sta - k.spiral + PASS_TOLERANCE
                        or v - half >= k.ec_sta + k.spiral - PASS_TOLERANCE for k in c.route.curves)
-        assert min(c.route.radii) >= standard.min_radius
+        for k in c.route.curves:
+            if k.radius < standard.min_radius:       # 역 앞뒤에서만 급하다
+                nearest = min(max(k.ec_sta + k.spiral - s, s - k.bc_sta + k.spiral)
+                              for s in (0, *c.route.via_stations, c.route.alignment.length))
+                assert k.radius >= standard.station_radius
+                assert nearest <= standard.slow_reach(k.radius) + PASS_TOLERANCE
 
 
 def test_genes_keep_the_profile_at_designated_station():
@@ -116,9 +122,12 @@ def test_genes_keep_the_profile_at_designated_station():
 
 def test_unreachable_layout_is_explained():
     vias, end = LAYOUTS["여럿"]
+    standard = load_standard("고속철도", station_count=5)
+    assert run_process(START, end, 6, 1, 50, vias=vias, standard=standard)
+    # 역 앞뒤의 급곡선 없이는 이을 수 없다
     with pytest.raises(OptionError, match="이을 수 없습니다"):
         run_process(START, end, 6, 1, 50, vias=vias,
-                    standard=load_standard("고속철도", station_count=5))
+                    standard=replace(standard, station_radius=standard.min_radius))
 
 
 def test_station_count_and_spacing_are_checked():

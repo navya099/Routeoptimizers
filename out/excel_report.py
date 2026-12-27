@@ -88,7 +88,7 @@ def _geometry_sheet(entries, key: str, columns: dict) -> pd.DataFrame:
 
 
 PLAN_COLUMNS = {"start": "시작측점", "end": "끝측점", "direction": "방향", "radius": "반경(m)",
-                "spiral": "완화곡선(m)", "cant": "설정캔트(mm)", "deficiency": "부족캔트(mm)"}
+                "spiral": "완화곡선(m)", "speed": "곡선속도(km/h)", "cant": "설정캔트(mm)", "deficiency": "부족캔트(mm)"}
 VERTICAL_COLUMNS = {"station": "변화점측점", "elevation": "변화점계획고(m)", "grade_in": "앞기울기(‰)",
                     "grade_out": "뒤기울기(‰)", "length": "종곡선길이(m)", "radius": "종곡선반경(m)",
                     "spiral_overlap": "완화곡선 겹침(m)"}

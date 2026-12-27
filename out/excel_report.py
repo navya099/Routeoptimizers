@@ -71,6 +71,7 @@ def comparison_table(entries) -> pd.DataFrame:
             "정거장 형식": " / ".join(s["kind"] for s in e["정거장목록"]),
             "최소곡선반경 (m)": "-" if e["최소곡선반경"] is None else round(e["최소곡선반경"]),
             "최급기울기 (‰)": round(abs(e["최급기울기"]), 1),
+            "완화곡선에 걸친 종곡선 (개소)": e["완화곡선겹침수"],
             "시설 횡단 (개소)": len(gis["crossings"]) if gis else "-",
             "저촉 건물 (동)": gis["building_count"] if gis else "-",
             "협의·보완 구간 (개소)": len(e["위반구간"]),
@@ -87,7 +88,8 @@ def _geometry_sheet(entries, key: str, columns: dict) -> pd.DataFrame:
 PLAN_COLUMNS = {"start": "시작측점", "end": "끝측점", "direction": "방향", "radius": "반경(m)",
                 "spiral": "완화곡선(m)", "cant": "설정캔트(mm)", "deficiency": "부족캔트(mm)"}
 VERTICAL_COLUMNS = {"station": "변화점측점", "elevation": "변화점계획고(m)", "grade_in": "앞기울기(‰)",
-                    "grade_out": "뒤기울기(‰)", "length": "종곡선길이(m)", "radius": "종곡선반경(m)"}
+                    "grade_out": "뒤기울기(‰)", "length": "종곡선길이(m)", "radius": "종곡선반경(m)",
+                    "spiral_overlap": "완화곡선 겹침(m)"}
 
 
 def _violation_sheet(entries) -> pd.DataFrame:

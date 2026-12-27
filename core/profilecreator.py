@@ -58,7 +58,7 @@ def create_profile(stations, ground, vip_stations, vip_elevations=None,
         out += [first, a] if a > first else [a]
         # 정거장 구간 사이의 자유로운 VIP
         for sta in s:
-            if sta - out[-1] >= spacing and b - sta >= spacing:
+            if min(sta - out[-1], b - sta) >= spacing - 1e-6:
                 out.append(float(sta))
     first, last = blocks[-1]
     out += [first, last] if last > first else [last]

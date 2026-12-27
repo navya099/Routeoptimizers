@@ -43,6 +43,7 @@ class Standard:
     vip_spacing: float
     costs: SimpleNamespace
     emu_only: bool = False
+    slab: bool = False
 
     def cant(self, radius: float) -> float:
         """
@@ -69,10 +70,17 @@ class Standard:
 
     def vertical_length(self, grade_break: float) -> float:
         """종곡선 길이 (m). 필요 없으면 0."""
-        change = abs(grade_break)
-        if change < self.min_break - 1e-9:
-            return 0.0
-        return max(self.vertical_radius * change, MIN_VERTICAL_LENGTH)
+        return float(self.vertical_lengths(grade_break))
+
+    def vertical_lengths(self, grade_breaks) -> np.ndarray:
+        change = np.abs(grade_breaks)
+        return np.where(change < self.min_break - 1e-9, 0.0,
+                        np.maximum(self.vertical_radius * change, MIN_VERTICAL_LENGTH))
+
+    def spiral_overlap_price(self, costs) -> float:
+        """종곡선이 완화곡선에 겹치는 길이 1m 당 벌점. 콘크리트도상은 허용되는 예외라 되도록 피하게만 한다."""
+        c = costs.constraint
+        return c.spiral_exception if self.slab else c.spiral_penalty
 
     def max_break(self, spacing):
         """변화점 간격이 spacing 일 때, 사이에 필요한 직선 길이를 남기는 기울기 변화 한도."""

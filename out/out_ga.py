@@ -7,6 +7,7 @@ GA 최종 후보를 웹/엑셀/지도용 dict 로 변환.
 import math
 
 from core.evaluate import Violation, find_violations
+from core.overlap import find_overlaps
 from core.route import Route
 from core.sections import BRIDGE, EARTH, TUNNEL
 from core.stops import Stop
@@ -21,6 +22,7 @@ FOLLOW_UP = {      # 위반 종류 → 다음 단계에서 할 일
     "정거장 급기울기": "정거장 위치 또는 종단 조정",
     "급곡선 승강장": "정거장 위치 또는 평면선형 조정",
     "지정 형식 불일치": "정거장 형식이나 위치 변경, 이웃 정거장과의 고저차 확인",
+    "종곡선·완화곡선 겹침": "기울기 변화점 이동 또는 완화곡선 조정 (건설기준 규정 제11조 5항)",
     "긴 급기울기": "종단 완화 또는 열차 성능 검토 (건설기준 규정 제10조)",
     "보호구역/범위 밖 지상 통과": "보호구역 관할기관 협의 또는 우회",
 }
@@ -70,6 +72,8 @@ def _format(index: int, cand: Candidate) -> dict:
     alignment = route.alignment
     slopes = [grade for _, grade in route.grades]
     radii = route.radii
+    overlaps = {o.station: round(o.length, 1)
+                for o in find_overlaps(route.vertical_curves, route.curves)}
     violations = find_violations(route, evaluation.stops, route.standard.costs)
     lengths = {k: float(route.sections.length[route.sections.kind == k].sum())
                for k in (EARTH, BRIDGE, TUNNEL)}
@@ -81,6 +85,7 @@ def _format(index: int, cand: Candidate) -> dict:
                  "최소종곡선반경": route.standard.vertical_radius,
                  "정거장수": route.standard.costs.station.count,
                  "지정정거장수": len(route.vias),
+                 "콘크리트도상": route.standard.slab,
                  "여객전용": route.standard.passenger_only,
                  "승강장길이": route.standard.costs.station.platform_length},
         "판정": NEEDS_WORK if evaluation.violations else COMPLIANT,
@@ -100,9 +105,11 @@ def _format(index: int, cand: Candidate) -> dict:
                   "spiral": c.spiral, "cant": c.cant,
                   "deficiency": round(route.standard.deficiency(c.radius), 1)}
                  for c in route.curves],
+        "완화곡선겹침수": len(overlaps),
         "종곡선": [{"station": v.station, "elevation": v.elevation,
                 "grade_in": v.grade_in * 1000, "grade_out": v.grade_out * 1000,
-                "length": v.length, "radius": v.radius} for v in route.vertical_curves],
+                "length": v.length, "radius": v.radius,
+                "spiral_overlap": overlaps.get(v.station, 0.0)} for v in route.vertical_curves],
         "fitness": float(evaluation.fitness),
         "사업비내역": {k: round(v, 1) for k, v in evaluation.breakdown.items()},
         "정거장목록": [_format_stop(route, stop) for stop in evaluation.stops],

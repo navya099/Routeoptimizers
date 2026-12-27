@@ -444,6 +444,7 @@ document.getElementById('computeBtn').addEventListener('click', async function()
                 <b>대안 ${a.ID}</b> ${a.판정}<br>
                 Length: ${a.노선연장 == null ? "-" : (a.노선연장 / 1000).toFixed(2)} km<br>
                 Cost: ${costSummary(a)}
+                ${a.완화곡선겹침수 && a.등급.콘크리트도상 ? `완화곡선에 걸친 종곡선: ${a.완화곡선겹침수} (콘크리트도상 예외)<br>` : ''}
                 ${gisSummary(a.gis)}
                 <button onclick='showProfileByIndex(${idx})'>View Profile</button>
             `);

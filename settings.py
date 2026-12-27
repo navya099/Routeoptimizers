@@ -20,6 +20,18 @@ def dem_dir() -> Path:
     return _path("ROUTEOPT_DEM_DIR", r"D:\도면\DEM\stm30m", "dem")
 
 
+def osm_pbf() -> Path | None:
+    """OSM pbf 파일. 지정하지 않으면 현장 조건 없이 지형만으로 평가한다."""
+    value = os.environ.get("ROUTEOPT_OSM_PBF")
+    return Path(value) if value else None
+
+
+def costs_file() -> Path:
+    """사업비 단가표."""
+    value = os.environ.get("ROUTEOPT_COSTS")
+    return Path(value) if value else Path(__file__).parent / "costs.toml"
+
+
 def bve_info_dir() -> Path:
     """curve_info.txt 등 중간 INFO 파일 출력 폴더."""
     return _path("ROUTEOPT_BVE_INFO_DIR", "C:/Temp", "bve_info")

@@ -1,10 +1,15 @@
 # core/route.py
 """노선 하나. 기하는 MyAlignment 의 Alignment 가 전담한다."""
-from dataclasses import dataclass
+from bisect import bisect_right
+from dataclasses import dataclass, field, replace
 
+import numpy as np
 from myalignment.alignment import Alignment
 from myalignment.enitity.arc_entity import ArcEntity
+from myalignment.profile import Profile, ProfileType
 from myalignment.utils import CurveDirection
+
+from core.sections import Sections
 
 
 @dataclass(frozen=True)
@@ -24,7 +29,7 @@ class Curve:
 @dataclass(frozen=True)
 class Route:
     """
-    Alignment(평면, EG/FG 종단, 구조물)와 chain 간격 표본.
+    Alignment(평면, FG 종단, 구조물)와 chain 간격 표본.
 
     stations, tm_coords, wgs_coords, ground_elevs, design_elevs 는
     같은 인덱스가 같은 지점을 가리킨다.
@@ -35,7 +40,27 @@ class Route:
     wgs_coords: list[tuple[float, float]]   # (경도, 위도)
     ground_elevs: list[float]
     design_elevs: list[float]
-    min_cover_violation: float = 0.0
+    sections: Sections
+    crossings: list[tuple[float, str]] = field(default_factory=list)   # (측점, 단가 이름)
+
+    def alignment_with_ground(self) -> Alignment:
+        """지반 종단(EG)까지 갖춘 alignment. 외부로 내보낼 때 쓴다."""
+        ground = Profile.from_points(list(zip(self.stations, self.ground_elevs)),
+                                     name="EG", profile_type=ProfileType.EG)
+        return replace(self.alignment, profiles=(ground, *self.alignment.profiles))
+
+    def wgs_at(self, station: float) -> tuple[float, float]:
+        """측점의 (경도, 위도)."""
+        lon, lat = (float(np.interp(station, self.stations, v)) for v in zip(*self.wgs_coords))
+        return lon, lat
+
+    def section_index(self, station: float) -> int:
+        """측점이 속한 구간."""
+        i = bisect_right(self.stations, station) - 1
+        return min(max(i, 0), len(self.sections.kind) - 1)
+
+    def section_kind_at(self, station: float) -> int:
+        return int(self.sections.kind[self.section_index(station)])
 
     @property
     def curves(self) -> list[Curve]:

@@ -12,12 +12,17 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
+import settings
 from core.bve.bve_process import BVEProcess
 from core.run import run_process
 from ga.candidate import Candidate
+from gis.crossings import analyze_route
+from gis.site import SiteMap
 from out.excel_report import export_excel_report
-from out.out_ga import format_top10
+from out.comparison_report import export_comparison_report
+from out.out_ga import feasible_top, format_top10
 from visual.visualgraphic import visualize_routes_with_button
+from xref.srtm30 import SrtmDEM30
 
 logger = logging.getLogger(__name__)
 
@@ -33,10 +38,23 @@ class ProcessResult:
 # 순수 계산 (웹/로컬 공유)
 # ------------------------------------------------------------------
 def compute(start, end, n_candidates, n_generations, top_n, chain) -> ProcessResult:
-    """GA 실행 + 결과 포맷팅. 파일 I/O 없음."""
-    results = run_process(start, end, n_candidates, n_generations, chain)
+    """현장 지도 준비 + GA 실행 + 결과 포맷팅. 결과 파일은 만들지 않는다."""
+    site = load_site(start, end)
+    results = run_process(start, end, n_candidates, n_generations, chain, site)
     top = format_top10(results, top_n)
+    if site is not None:
+        for entry, cand in zip(top, feasible_top(results, top_n), strict=True):
+            entry["gis"] = analyze_route(cand.route, site.layers).to_dict()
     return ProcessResult(top=top, raw=results)
+
+
+def load_site(start, end) -> SiteMap | None:
+    """OSM 현장 지도. pbf 를 지정하지 않았으면 None."""
+    pbf = settings.osm_pbf()
+    if pbf is None:
+        logger.warning("ROUTEOPT_OSM_PBF 미지정: 하천, 도로, 건물을 고려하지 않습니다")
+        return None
+    return SiteMap.around(pbf, start, end, SrtmDEM30())
 
 
 # ------------------------------------------------------------------
@@ -87,6 +105,8 @@ def run_main_process(start, end, n_candidates, n_generations, top_n, chain,
     export_visualization(
         result.top, start, end, top_n, output_dir / "candidate_routes.html"
     )
+    if result.top:
+        export_comparison_report(result.top, start, end, output_dir / "comparison_report.html")
     run_bve(result.raw)
 
     return result.top

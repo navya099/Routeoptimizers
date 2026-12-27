@@ -1,0 +1,90 @@
+# 사업비 단가와 설계 조건. 단위: 백만원
+#
+# 근거: 한국개발연구원 「예비타당성조사 수행을 위한 세부지침 도로·철도부문 연구」(2021. 5.)
+#       2019년 가격, 제비율 포함, VAT 제외. 시설부대경비와 예비비는 넣지 않았다.
+# [표 III-n] 은 위 지침의 표 번호, [임시] 는 근거 자료가 없는 가정값이다.
+# [일반부, 도시부] 두 값인 항목은 주변 시가지 밀도로 구분해 적용한다.
+
+[per_km]                # 복선전철 km 당 [일반부, 도시부]
+earthwork = [10500, 13300]          # 표 III-65
+bridge = [31700, 41200]             # 표 III-72 직접기초
+bridge_on_water = [42500, 55400]    # 표 III-72 말뚝기초
+tunnel = [19200, 25300]             # 표 III-76 NATM
+
+[tunnel]                # 얕은 터널은 NATM 이 어려워 개착 BOX 로 본다
+natm_min_depth = 20.0               # [임시] 계획고 기준 깊이 (m)
+box_depths = [10.0, 20.0]           # 개착 단가가 바뀌는 깊이 (m)
+box = [74400, 82700, 109300]        # 표 III-122 중량 복선. 심도 10m / 20m / 30m 이하
+ventilation = 6600                  # 표 III-124 본선 환기구 개소당
+ventilation_spacing = 1500.0        # [임시] NATM 터널에서 환기구 간격 (m)
+
+[track]                 # km 당. 표 III-128 중량전철 복선
+rail = 2910
+electric = 5080         # 전철전력 + 송전선로 + 변전설비 + 전차선로
+signal = 1160
+communication = 2240
+
+[station]
+count = 3               # 시종점 포함. 중간 정거장은 등간격 위치 주변의 유리한 곳에 둔다
+surface = [11300, 15600]        # 표 III-81 토공부 전동차전용 2홈 2선 [일반부, 도시부]
+elevated = [53500, 74900]       # 표 III-81 교량부 2홈 2선
+surface_building = 6580         # 표 III-86 전동차전용 지상 역사
+elevated_building = 5690        # 표 III-86 전동차전용 선하 역사
+# 지하정거장: 표 III-123 10량 200m 의 개착 2~5층 공사비. 깊이는 서울교통공사 역사심도정보에서
+# 구한 지하 2~5층 역의 중앙값이며, 그 사이는 보간하고 더 깊으면 마지막 기울기로 늘린다
+underground_depths = [14.3, 20.5, 25.4, 31.1]
+underground = [51800, 66200, 91600, 116900]
+underground_building_per_m2 = 2.2   # 표 III-126
+underground_area = 10000.0      # [임시] 지하 역사 연면적 (m2)
+open_cut_depth = 8.0            # [임시] 터널이 아니어도 승강장이 이보다 깊으면 지하로 본다 (m)
+half_width = 15.0               # [임시] 정거장 부지 폭의 절반 (m). 이 안의 건물을 보상
+platform_length = 200.0         # 10량 기준 승강장 길이 (m)
+max_grade = 0.008               # 승강장 최대 기울기 (도시철도건설규칙 8 permil)
+grade_penalty = 1000            # 초과 1 permil 당 벌점
+search_ratio = 0.25             # 중간 정거장을 옮길 수 있는 범위 / 정거장 간격
+underground_terminals = true    # false 면 시종점을 지상(지반 + 5m)에 고정
+max_terminal_depth = 40.0       # [임시] 시종점 최대 깊이 (m)
+
+[underground]           # 기존 지하시설. 서울교통공사 구간은 역별 실측 심도(data/subway_depth.csv)를 쓴다
+rail_depth = 20.0       # [임시] 심도 자료가 없는 철도/지하철
+road_depth = 8.0        # [임시] 지하차도, 도로터널
+clearance = 12.0        # [임시] 새 노선 계획고와 기존 시설의 최소 높이차 (m)
+free_depth = 3.0        # 이보다 얕은 노선은 지상으로 보고 검사하지 않는다 (m)
+penalty = 300.0         # 1m 당 (높이차가 0 일 때. 이격이 커질수록 준다)
+
+[underground.line_depth]    # 이름에 이 문자열이 든 노선의 심도 (m)
+"수도권광역급행철도" = 45.0   # [임시] GTX
+
+[earthwork]             # 기준 높이를 넘는 깎기/쌓기의 추가 비용
+free_height = 10.0      # [임시] 이 높이(m)까지는 per_km.earthwork 에 포함된 것으로 본다
+base_width = 12.0       # 노반 폭 (m). 표 III-64 복선, 70 < V <= 150km/h
+side_slope = 1.5        # 비탈면 1:n. 그림 III-12
+cut_per_m3 = 0.018      # 표 III-66 풍화암 깎기 1.73 + 사토 20km 13.74 천원, 기타 17.5%
+fill_per_m3 = 0.024     # 표 III-66 하부노반 1.55 + 순성토 20km 18.87 천원, 기타 17.5%
+
+[building]              # 저촉되는 건물 보상
+per_m2 = 10.0           # [임시] 건축면적 m2 당 (토지, 지장물 포함). 지침 방식은 공시지가가 필요
+assumed_coverage = 0.2  # [임시] 건물이 입력되지 않은 시가지에 가정하는 건폐율
+tunnel_ratio = 0.02     # NATM 터널 위 토지의 지하보상 비율. 지침 III-2장 다. 지하보상비
+
+[crossing]              # 토공 구간의 입체교차 시설 개소당
+# 도로: 표 III-79 지하차도 2.675 백만원/m2 x 면적. 면적(도로 폭 x 연장)은 [임시]
+motorway = 5600         # 35 x 60m
+trunk = 4000            # 30 x 50m
+primary = 3300          # 25 x 50m
+secondary = 2100        # 20 x 40m
+tertiary = 1300         # 12 x 40m
+rail = 5000             # [임시] 철도 전체 (subway, light_rail 포함)
+waterway = 500          # [임시] 수면이 입력되지 않은 소하천 (암거)
+
+[road]
+relocation_per_m = 5.0  # [임시] 토공이나 개착이 기존 도로 위에 놓이는 길이 m 당 이설비
+
+[constraint]            # 지켜야 할 조건. 위반은 비용이 아니라 벌점으로 더한다
+water_clearance = 5.0   # [임시] 교량 계획고 - 수면 최소 높이 (m)
+water_cover = 20.0      # [임시] 하저터널 최소 깊이 (m)
+water_penalty = 20.0    # 부족 높이 1m, 길이 1m 당
+max_skew_ratio = 1.5    # [임시] 하천 횡단 길이 / 하천 폭 의 한도. 넘으면 하천을 따라가는 것으로 본다
+free_water_length = 200.0     # [임시] 이 길이까지는 비스듬해도 허용 (m)
+along_river_penalty = 100.0   # 한도를 넘는 교량 1m 당
+restricted_penalty = 100.0    # 보호구역/군사시설 지상 통과, 분석 범위 이탈 1m 당

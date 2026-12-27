@@ -1,124 +1,77 @@
 # core/profilecreator.py
+"""종단 계획고 생성."""
 import numpy as np
 
+MIN_COVER = 5.0          # 지반을 따라갈 때 계획고 - 지반고 (m)
+AUTO_VIP_DISTANCE = 1000.0
+MIN_VIP_DISTANCE = 500.0
 
-class ProfileCreator:
-    def __init__(self, gl, *, min_cover: float = 5.0, max_grade: float = 0.035):
-        if not gl or len(gl) < 2:
-            raise ValueError("gl requires at least 2 points")
-        self.gl = gl
-        self.min_cover = min_cover
-        self.max_grade = max_grade
-        self.profile = None
-        self.els = []
-        self.constraints_ok = True
-        self.min_cover_violation = 0.0
 
-    def generate_longitudinal(self, num_points=100, min_distance=600, chain=40) -> bool:
-        self.generate_random_profile(num_points, min_distance, chain)
-        self.constraints_ok = self.check_and_adjust_elevation()
-        self.generate_station_elv()
-        self.min_cover_violation = self._compute_min_cover_violation()
-        return self.constraints_ok
+def ground_vip_stations(length: float) -> np.ndarray:
+    """지반을 따라가는 기본 종단의 VIP 측점. 간격은 AUTO_VIP_DISTANCE 이상."""
+    return np.linspace(0.0, length, max(1, int(length // AUTO_VIP_DISTANCE)) + 1)
 
-    def generate_random_profile(self, num_points, min_distance, chain=40):
-        gl_stations = np.array([s for s, _ in self.gl], dtype=float)
-        gl_elevations = np.array([e for _, e in self.gl], dtype=float)
-        start_station = float(gl_stations[0])
-        end_station = float(gl_stations[-1])
-        total_length = end_station - start_station
-        if total_length <= 0:
-            self.profile = [[start_station, float(gl_elevations[0]) + self.min_cover]]
-            return
-        n_intervals = max(1, min(num_points - 1, int(total_length // min_distance)))
-        interval = total_length / n_intervals
-        vip_stations = [start_station + k * interval for k in range(n_intervals + 1)]
-        smoothed = self._smooth(gl_elevations, window=3)
-        smoothed = np.maximum(smoothed, gl_elevations)   # 상향만
-        vip_elevations = np.interp(vip_stations, gl_stations, smoothed) + self.min_cover
-        self.profile = [[float(s), float(e)] for s, e in zip(vip_stations, vip_elevations)]
 
-    def check_and_adjust_elevation(self) -> bool:
-        if not self.profile or len(self.profile) < 2:
-            return True
-        gl_stations = np.array([s for s, _ in self.gl], dtype=float)
-        gl_elevs = np.array([e for _, e in self.gl], dtype=float)
-        tol = 1e-6
-        # 1) min_cover 가능한 한
-        for i in range(len(self.profile)):
-            s, e = self.profile[i]
-            ground = float(np.interp(s, gl_stations, gl_elevs))
-            self.profile[i][1] = max(e, ground + self.min_cover)
-        # 2) 경사 클램프 (경계 여유)
-        self._clamp_grade()
-        # 3) 경사만 검증
-        return self._grade_satisfied(tol)
+def create_profile(stations, ground, vip_stations, vip_elevations=None,
+                   max_grade: float = 0.035, end_elevations=(np.nan, np.nan),
+                   terminal_grade: float | None = None) -> tuple[np.ndarray, np.ndarray]:
+    """
+    희망 VIP 를 시공 가능한 종단으로 고친다.
 
-    def _clamp_grade(self):
-        adjusted = [list(self.profile[0])]
-        for i in range(1, len(self.profile)):
-            s_prev, e_prev = adjusted[-1]
-            s_cur, e_cur = self.profile[i]
-            ds = s_cur - s_prev
-            if ds <= 0:
-                adjusted.append([s_cur, e_prev])
-                continue
-            max_dh = self.max_grade * ds * (1.0 - 1e-6)   # 경계 여유
-            dh = e_cur - e_prev
-            if dh > max_dh:
-                e_cur = e_prev + max_dh
-            elif dh < -max_dh:
-                e_cur = e_prev - max_dh
-            adjusted.append([s_cur, e_cur])
-        self.profile = adjusted
+    - 시종점 높이를 유지
+    - MIN_VIP_DISTANCE 보다 가까운 VIP 는 제거
+    - 모든 구간의 기울기를 max_grade 이내로 제한
 
-    def _grade_satisfied(self, tol: float = 1e-6) -> bool:
-        for i in range(1, len(self.profile)):
-            s0, h0 = self.profile[i - 1]
-            s1, h1 = self.profile[i]
-            ds = s1 - s0
-            if ds > 0 and abs((h1 - h0) / ds) > self.max_grade + tol:
-                return False
-        return True
+    Args:
+        stations, ground: 측점별 지반고. 첫 측점과 끝 측점이 시종점
+        vip_elevations: nan 이면 지반 + MIN_COVER. 생략하면 모두 nan
+        end_elevations: 시점, 종점 계획고. nan 이면 지반 + MIN_COVER
+        terminal_grade: 시종점에서 첫 VIP 까지의 기울기 한도 (승강장). 짧은 노선은 무시
+    Returns:
+        (VIP 측점, VIP 계획고)
+    """
+    if len(stations) < 2:
+        raise ValueError("측점이 2개 이상 필요합니다")
+    start, end = float(stations[0]), float(stations[-1])
+    s = np.asarray(vip_stations, dtype=float)
+    e = np.full(len(s), np.nan) if vip_elevations is None else np.asarray(vip_elevations, float)
 
-    def _compute_min_cover_violation(self) -> float:
-        if not self.profile:
-            return 0.0
-        gl_stations = np.array([s for s, _ in self.gl], dtype=float)
-        gl_elevs = np.array([e for _, e in self.gl], dtype=float)
-        total = 0.0
-        for s, e in self.profile:
-            ground = float(np.interp(s, gl_stations, gl_elevs))
-            total += max(0.0, ground + self.min_cover - e)
-        return float(total)
+    order = np.argsort(s, kind="stable")
+    s = np.concatenate([[start], s[order], [end]])
+    e = np.concatenate([[end_elevations[0]], e[order], [end_elevations[1]]])
+    e = np.where(np.isnan(e), np.interp(s, stations, ground) + MIN_COVER, e)
 
-    def generate_station_elv(self):
-        fl_stations = [s for s, _ in self.profile]
-        fl_elevations = [e for _, e in self.profile]
-        self.els = [
-            float(np.interp(sta, fl_stations, fl_elevations))
-            for sta, _ in self.gl
-        ]
+    head, tail = [(start, e[0])], [(end, e[-1])]
+    level_ends = terminal_grade is not None and end - start >= 4 * MIN_VIP_DISTANCE
+    if level_ends:
+        a, b = start + MIN_VIP_DISTANCE, end - MIN_VIP_DISTANCE
+        head.append((a, np.interp(a, s, e)))
+        tail.insert(0, (b, np.interp(b, s, e)))
+    for sta, elev in zip(s, e):
+        if sta - head[-1][0] >= MIN_VIP_DISTANCE and tail[0][0] - sta >= MIN_VIP_DISTANCE:
+            head.append((sta, elev))
+    s, e = np.array(head + tail).T
 
-    @property
-    def slopes(self) -> list[float]:
-        if not self.profile or len(self.profile) < 2:
-            return []
-        slopes = []
-        for i in range(1, len(self.profile)):
-            s0, h0 = self.profile[i - 1]
-            s1, h1 = self.profile[i]
-            ds = s1 - s0
-            slopes.append((h1 - h0) / ds if ds != 0 else 0.0)
-        return slopes
+    grades = np.full(len(s) - 1, max_grade)
+    if level_ends:
+        grades[[0, -1]] = min(terminal_grade, max_grade)
+    return s, limit_grade(s, e, grades)
 
-    @staticmethod
-    def _smooth(arr: np.ndarray, window: int = 3) -> np.ndarray:
-        if len(arr) < window or window < 2:
-            return arr
-        kernel = np.ones(window) / window
-        smoothed = np.convolve(arr, kernel, mode="same")
-        half = window // 2
-        smoothed[:half] = arr[:half]
-        smoothed[-half:] = arr[-half:]
-        return smoothed
+
+def limit_grade(stations, elevations, max_grade) -> np.ndarray:
+    """
+    기울기를 max_grade 이내로 고친 계획고.
+
+    max_grade 는 값 하나 또는 VIP 구간별 값이다.
+    두 끝을 잇는 것이 가능하면 두 끝의 높이는 바뀌지 않는다.
+    """
+    rise = np.diff(stations) * max_grade * (1.0 - 1e-6)     # 경계 여유
+    climb = np.concatenate([[0.0], np.cumsum(rise)])
+    reach = np.abs(climb[:, None] - climb[None, :])     # 두 VIP 사이에 가능한 최대 고저차
+    e = np.array(elevations, dtype=float)
+    if abs(e[-1] - e[0]) <= reach[0, -1]:
+        # 두 끝에서 닿을 수 있는 높이로 제한
+        e = np.clip(e, np.maximum(e[0] - reach[0], e[-1] - reach[-1]),
+                    np.minimum(e[0] + reach[0], e[-1] + reach[-1]))
+    # 기울기 제한을 만족하는 가장 낮은 상계와 가장 높은 하계의 평균
+    return ((e + reach).min(axis=1) + (e - reach).max(axis=1)) / 2

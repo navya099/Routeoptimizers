@@ -6,6 +6,8 @@ import math
 from flask import Blueprint, jsonify, request
 
 from local.localentry import compute
+from gis.osm import OsmUnavailableError
+from out.comparison_report import render_comparison_report
 from xref.srtm30 import DemCoverageError
 
 logger = logging.getLogger(__name__)
@@ -60,8 +62,8 @@ def compute_route():
 
     # 파라미터 (기본값 + 상한 클램프)
     try:
-        n_candidates = int(data.get("n_candidates", 50))
-        n_generations = int(data.get("n_generations", 100))
+        n_candidates = int(data.get("n_candidates", 40))
+        n_generations = int(data.get("n_generations", 30))
         top_n = int(data.get("top_n", 10))
         chain = int(data.get("chain", 25))
     except (TypeError, ValueError, OverflowError):
@@ -88,8 +90,12 @@ def compute_route():
     except DemCoverageError:
         logger.exception("DEM 없음")   # 폴더 경로는 응답에 노출하지 않음
         return _error("노선 범위의 DEM 데이터가 없습니다", 422, "dem_unavailable")
+    except OsmUnavailableError:
+        logger.exception("OSM 없음")
+        return _error("OSM pbf 파일을 읽을 수 없습니다", 422, "osm_unavailable")
     except Exception:
         logger.exception("compute 실패")
         return jsonify(error="internal_error"), 500
 
-    return jsonify(result=result.top)
+    report = render_comparison_report(result.top, start, end) if result.top else None
+    return jsonify(result=result.top, report=report)

@@ -1,23 +1,32 @@
 # ga/ga.py
 import logging
 import random
+from dataclasses import replace
 
 import numpy as np
-from shapely import LineString
 
+from core.corridor import CorridorFinder, simplify
+from core.costs import with_strict_penalties
 from core.evaluate import Evaluator, HARD_PENALTY
-from core.linestringprocessor import LineStringProcessor
 from core.plan_creator import PlanCreator
-from core.route_builder import RouteBuilder
+from core.route_builder import RouteBuilder, progress
 from ga.candidate import Candidate
+from ga.diversity import group
+from ga.genes import Genes, crossover, drop_sharp_ips, mutate_plan, mutate_profile
+from xref.utils.coordinate_utils import convert_coordinates
+
+MAX_CORRIDORS = 5
+CORRIDOR_SHARE = 0.3          # 초기 후보 가운데 회랑을 따르는 비율
+STRICT_FACTOR = 20.0          # 조건 우선 탐색에서 벌점에 곱하는 값
+CORRIDOR_RADIUS = 2000.0      # 회랑 후보의 희망 반경 (m). 이웃 곡선과 겹치면 줄어든다
 
 logger = logging.getLogger(__name__)
 
 
 class GeneticAlgorithm:
     def __init__(self, start, end, n_candidates=30, n_generations=20, chain=40,
-                 elite_ratio=0.2, mutation_rate=0.3, dem=None,
-                 mutation_distance=500.0, tournament_size=3):
+                 elite_ratio=0.2, mutation_rate=0.3, dem=None, site=None,
+                 mutation_distance=500.0, mutation_height=40.0, tournament_size=3):
         self.start = start
         self.end = end
         self.n_candidates = n_candidates
@@ -25,24 +34,57 @@ class GeneticAlgorithm:
         self.elite_ratio = elite_ratio
         self.mutation_rate = mutation_rate
         self.mutation_distance = mutation_distance   # IP 최대 이동량 (m)
+        self.mutation_height = mutation_height       # 계획고 최대 변화량 (m)
         self.tournament_size = tournament_size
 
-        self.builder = RouteBuilder(dem, chain)
+        self.builder = RouteBuilder(dem, chain, site)
         self.evl = Evaluator()
         self.ac = PlanCreator()
         self.population: list[Candidate] = []
 
     def initialize_population(self):
-        self.population = []
-        for _ in range(self.n_candidates):
-            self.population.append(
-                Candidate(*self.ac.generate_ip_linestring(self.start, self.end))
-            )
+        """최소비용 회랑을 따르는 후보와 무작위 후보. 종단은 평가할 때 최적화된다."""
+        self.population = [Candidate(g) for g in self._corridor_genes(round(self.n_candidates * CORRIDOR_SHARE))]
+        while len(self.population) < self.n_candidates:
+            ip, angles = self.ac.generate_ip_linestring(self.start, self.end)
+            self.population.append(Candidate(
+                Genes(tuple(ip.coords), tuple(self.ac.calculate_radius_list(angles)))))
+
+    def _corridor_genes(self, count: int) -> list[Genes]:
+        """회랑마다 IP 를 성기게/촘촘하게 둔 유전자. 회랑의 순위대로 섞어 count 개."""
+        if count < 1:
+            return []
+        ends = convert_coordinates([(p[1], p[0]) for p in (self.start, self.end)], 4326, 5186)
+        finder = CorridorFinder(*ends, self.builder.dem, self.builder.site, self.builder.costs)
+        paths = finder.find(min(MAX_CORRIDORS, count))
+        out = []
+        for tolerance in (0.015, 0.008, 0.03):
+            for path in paths:
+                ips = simplify(path, tolerance * finder.distance)
+                genes = drop_sharp_ips(Genes(ips, (CORRIDOR_RADIUS,) * (len(ips) - 2)))
+                if genes not in out:
+                    out.append(genes)
+        return out[:count]
 
     def evaluate_candidate(self, candidate: Candidate) -> None:
-        radii = self.ac.calculate_radius_list(candidate.angles)
-        candidate.route = self.builder.build(list(candidate.ip.coords), radii)
-        candidate.evaluation = self.evl.evaluate(candidate.route)
+        genes = candidate.genes
+        route = self.builder.build(genes.ips, genes.radii, genes.vips)
+        candidate.route = route
+        candidate.evaluation = self.evl.evaluate(route)
+        if route is not None:
+            candidate.genes = self._repaired(genes, route)
+
+    @staticmethod
+    def _repaired(genes: Genes, route) -> Genes:
+        """실제로 만들어진 종단과 반경을 유전자에 되돌려, 다음 변이가 거기서 출발하게 한다."""
+        axis = progress(route.tm_coords, genes.ips[0], genes.ips[-1])
+        (_, first), *middle, (_, last) = route.pvis
+        vips = ((0.0, first),
+                *((float(np.interp(sta, route.stations, axis)), elev) for sta, elev in middle),
+                (1.0, last))
+        # 꺾이지 않는 IP 가 빠졌으면 반경의 대응을 알 수 없으므로 그대로 둔다
+        radii = tuple(route.radii) if len(route.radii) == len(genes.radii) else genes.radii
+        return Genes(genes.ips, radii, vips)
 
     def selection(self):
         evaluated = [c for c in self.population if c.fitness is not None]
@@ -56,8 +98,16 @@ class GeneticAlgorithm:
             logger.warning("유효 후보 없음 — 상위 %d개로 진행", len(valid))
 
         n_elite = max(2, int(self.elite_ratio * len(valid)))
-        elites = valid[:n_elite]
-        parents = [self._tournament(valid) for _ in range(max(2, len(self.population)))]
+        # 노선대별 최선을 먼저 살려 한 노선대로 쏠리지 않게 한다
+        groups = group(valid, n_elite)
+        kept = {id(g[0]) for g in groups}
+        others = [c for c in valid if id(c) not in kept]
+        elites = [g[0] for g in groups] + others[:n_elite - len(groups)]
+        parents = []
+        while len(parents) < max(2, len(self.population)):
+            # 절반은 전체에서, 절반은 한 노선대 안에서 짝을 고른다
+            pool = random.choice(groups) if groups and random.random() < 0.5 else valid
+            parents += [self._tournament(pool), self._tournament(pool)]
         return elites, parents
 
     def _tournament(self, candidates: list[Candidate]) -> Candidate:
@@ -66,50 +116,18 @@ class GeneticAlgorithm:
         return max(random.sample(candidates, k), key=lambda c: c.fitness)
 
     def crossover_and_mutate(self, parents):
-        children = []
-        for i in range(0, len(parents) - 1, 2):
-            p1, p2 = parents[i], parents[i + 1]
-            child_ip = self.crossover_ip_list(p1.ip, p2.ip)
-            child_ip = self.mutate_ip_list(child_ip)
-            lsp = LineStringProcessor(child_ip)
-            lsp.process_linestring()
-            children.append(Candidate(lsp.linestring, lsp.angles))
-        return children
+        return [Candidate(self._breed(p1.genes, p2.genes))
+                for p1, p2 in zip(parents[::2], parents[1::2])]
 
-    def crossover_ip_list(self, ip1, ip2):
-        """
-        시점→종점 축 위의 한 지점에서 앞은 ip1, 뒤는 ip2 를 이어 붙인다.
-
-        IP 개수와 간격이 후보마다 달라 인덱스로 자르면 되돌아가는 노선이 생긴다.
-        """
-        coords1 = list(ip1.coords)
-        coords2 = list(ip2.coords)
-        (x0, y0), (x1, y1) = coords1[0], coords1[-1]
-        dx, dy = x1 - x0, y1 - y0
-        length_sq = dx * dx + dy * dy
-        cut = random.random()
-
-        def progress(p):
-            return ((p[0] - x0) * dx + (p[1] - y0) * dy) / length_sq
-
-        head = [p for p in coords1[1:-1] if progress(p) < cut]
-        tail = [p for p in coords2[1:-1] if progress(p) >= cut]
-        return LineString([coords1[0], *head, *tail, coords1[-1]])
-
-    def mutate_ip_list(self, ip_linestring):
-        coords = list(ip_linestring.coords)
-        if len(coords) <= 2:
-            return LineString(coords)
-        mutated = [coords[0]]
-        for x, y in coords[1:-1]:
-            if random.random() < self.mutation_rate:
-                d = self.mutation_distance
-                mutated.append((x + random.uniform(-d, d),
-                                y + random.uniform(-d, d)))
-            else:
-                mutated.append((x, y))
-        mutated.append(coords[-1])
-        return LineString(mutated)
+    def _breed(self, a: Genes, b: Genes) -> Genes:
+        genes = crossover(a, b)
+        # 평면과 종단을 늘 함께 바꾸면 좋은 쪽까지 망가지므로 하나 또는 둘 다
+        kind = random.choice(("plan", "profile", "both"))
+        if kind != "profile":
+            genes = mutate_plan(genes, self.mutation_rate, self.mutation_distance)
+        if kind != "plan":
+            genes = mutate_profile(genes, self.mutation_height)
+        return drop_sharp_ips(genes)
 
     def evolve(self, seed: int | None = None):
         if seed is not None:
@@ -117,9 +135,37 @@ class GeneticAlgorithm:
             np.random.seed(seed)
 
         self.initialize_population()
+        return self._run(self.n_generations)
 
-        for gen in range(self.n_generations):
-            logger.info("Generation %d/%d", gen + 1, self.n_generations)
+    def enforce_conditions(self, n_generations: int):
+        """
+        지금 개체군에서 이어서, 조건 위반이 없는 노선을 우선해 탐색한다.
+
+        끝나면 원래 벌점으로 다시 평가한다. 위반이 없는 후보의 점수는 벌점과 무관하다.
+        """
+        usual = self.builder.costs, self.builder.height_step
+        strict = with_strict_penalties(usual[0], STRICT_FACTOR)
+        self._use(strict, 1.0)
+        # 지금 평면에 종단만 새로 맞춘 후보를 더해 시작한다
+        leaders = [c for g in group(self.population, len(self.population)) for c in g[:2]]
+        redone = [Candidate(replace(c.genes, vips=None)) for c in leaders]
+        self.population = (redone + self.population)[:self.n_candidates]
+        self._run(n_generations)
+        self._use(*usual)
+        self.population.sort(key=lambda c: c.fitness, reverse=True)
+        return self.population
+
+    def _use(self, costs, height_step) -> None:
+        """단가를 바꾸고 이미 만든 노선을 다시 평가한다."""
+        self.builder.costs = self.evl.costs = costs
+        self.builder.height_step = height_step
+        self.population = [
+            c if c.evaluation is None else replace(c, evaluation=self.evl.evaluate(c.route))
+            for c in self.population]
+
+    def _run(self, n_generations: int):
+        for gen in range(n_generations):
+            logger.info("Generation %d/%d", gen + 1, n_generations)
             for cand in self.population:
                 if cand.fitness is None:
                     self.evaluate_candidate(cand)

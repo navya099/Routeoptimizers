@@ -4,6 +4,8 @@ numpy
 shapely>=2.0
 pyproj
 rasterio
+osmium
+scipy
 flask
 flask-cors
 pandas

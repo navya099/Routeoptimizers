@@ -1,86 +1,69 @@
 # tests/test_profilecreator.py
-import unittest
-
 import numpy as np
+import pytest
 
-from core.profilecreator import ProfileCreator
+from core.profilecreator import MIN_COVER, create_profile, ground_vip_stations, limit_grade
 
-
-class TestProfileCreator(unittest.TestCase):
-    def test_deterministic(self):
-        """같은 입력 → 같은 profile/slopes (결정성)."""
-        gl = [[0, 100], [500, 110], [1000, 105], [1500, 120], [2000, 115]]
-
-        p1 = ProfileCreator(gl, min_cover=5, max_grade=0.025)
-        p1.generate_longitudinal(num_points=5, min_distance=500, chain=40)
-
-        p2 = ProfileCreator(gl, min_cover=5, max_grade=0.025)
-        p2.generate_longitudinal(num_points=5, min_distance=500, chain=40)
-
-        self.assertEqual(p1.profile, p2.profile)
-        self.assertEqual(p1.slopes, p2.slopes)
-
-    def test_max_grade_constraint(self):
-        """급격한 지반고 변화에서도 |slope| <= max_grade."""
-        gl = [[0, 100], [1000, 200]]
-
-        p = ProfileCreator(gl, min_cover=5, max_grade=0.025)
-        p.generate_longitudinal(num_points=5, min_distance=300)
-
-        self.assertGreater(len(p.slopes), 0)
-        self.assertLessEqual(
-            max(abs(s) for s in p.slopes), 0.025 + 1e-9,
-            "경사가 max_grade 를 초과했습니다",
-        )
-
-    def test_city_rail_max_grade(self):
-        """도시철도 3.5% 기준 — 급격한 지반고도 경사 내."""
-        gl = [[0, 100], [1000, 200]]
-
-        p = ProfileCreator(gl, min_cover=5, max_grade=0.035)
-        ok = p.generate_longitudinal(num_points=5, min_distance=300)
-
-        self.assertLessEqual(max(abs(s) for s in p.slopes), 0.035 + 1e-9)
-        # 3.5% 로는 min_cover 지킬 수 있음 → constraints_ok=True 기대
-        self.assertTrue(ok)
-
-    def test_raises_on_invalid_gl(self):
-        """gl 이 2점 미만이면 ValueError."""
-        with self.assertRaises(ValueError):
-            ProfileCreator([[0, 100]])
-        with self.assertRaises(ValueError):
-            ProfileCreator([])
-
-    def test_slopes_empty_when_no_profile(self):
-        """generate 전 slopes 는 빈 리스트."""
-        gl = [[0, 100], [1000, 110]]
-        p = ProfileCreator(gl)
-        self.assertEqual(p.slopes, [])
-
-    def test_min_cover_relaxed(self):
-        """완만한 지반고에서는 min_cover 보장."""
-        gl = [[0, 100], [500, 105], [1000, 100]]
-        p = ProfileCreator(gl, min_cover=5, max_grade=0.025)
-        p.generate_longitudinal(num_points=3, min_distance=400, chain=40)
-
-        gl_stations = [s for s, _ in gl]
-        gl_elevs = [e for _, e in gl]
-        for sta, elev in p.profile:
-            ground = float(np.interp(sta, gl_stations, gl_elevs))
-            self.assertGreaterEqual(elev, ground + 5 - 1e-9)
-
-    def test_min_cover_is_soft(self):
-        """급격한 지반고에서 min_cover 위반해도 constraints_ok=True (경사만 제약)."""
-        gl = [[0, 100], [1000, 200]]
-
-        p = ProfileCreator(gl, min_cover=5, max_grade=0.025)
-        ok = p.generate_longitudinal(num_points=5, min_distance=300)
-
-        # 경사는 지켜짐 → constraints_ok=True
-        self.assertTrue(ok)
-        # min_cover 위반량 > 0 (soft 지표)
-        self.assertGreater(p.min_cover_violation, 0.0)
+STATIONS = np.arange(0, 10001, 50.0)
+FLAT = np.full(len(STATIONS), 100.0)
 
 
-if __name__ == "__main__":
-    unittest.main()
+def grades(s, e):
+    return np.diff(e) / np.diff(s)
+
+
+def test_follows_gentle_ground():
+    ground = 100 + 10 * np.sin(STATIONS / 2000)
+    s, e = create_profile(STATIONS, ground, ground_vip_stations(10000))
+    assert len(s) == 11
+    np.testing.assert_allclose(e, np.interp(s, STATIONS, ground) + MIN_COVER)
+
+
+def test_given_elevations_are_kept_and_nan_follows_ground():
+    s, e = create_profile(STATIONS, FLAT, [3000, 5000, 7000], [80.0, np.nan, 120.0])
+    assert s.tolist() == [0, 3000, 5000, 7000, 10000]
+    assert e.tolist() == [105, 80, 105, 120, 105]
+
+
+@pytest.mark.parametrize("max_grade", [0.025, 0.035])
+def test_grade_limit_keeps_ends(max_grade):
+    rng = np.random.default_rng(0)
+    for _ in range(50):
+        s, e = create_profile(
+            STATIONS, FLAT, rng.uniform(0, 10000, 12), rng.uniform(-300, 500, 12), max_grade)
+        assert np.abs(grades(s, e)).max() <= max_grade
+        assert e[0] == pytest.approx(105) and e[-1] == pytest.approx(105)
+
+
+def test_terminals_are_level():
+    s, e = create_profile(STATIONS, FLAT, [700, 3000, 9000], [60.0, 60.0, 160.0],
+                          terminal_grade=0.008)
+    assert s.tolist() == [0, 500, 3000, 9000, 9500, 10000]
+    g = np.abs(grades(s, e))
+    assert max(g[0], g[-1]) <= 0.008 and g.max() <= 0.035
+    assert e[0] == pytest.approx(105) and e[-1] == pytest.approx(105)
+    # 다시 고쳐도 그대로다 (유전자에 되돌려도 흔들리지 않음)
+    s2, e2 = create_profile(STATIONS, FLAT, s[1:-1], e[1:-1], end_elevations=(e[0], e[-1]),
+                            terminal_grade=0.008)
+    np.testing.assert_allclose((s2, e2), (s, e))
+
+
+def test_valid_profile_is_unchanged():
+    s, e = np.array([0, 1000, 2000.0]), np.array([0, 30, 10.0])
+    np.testing.assert_allclose(limit_grade(s, e, 0.035), e)
+
+
+def test_ends_too_steep_still_obeys_grade():
+    """시종점 고저차가 너무 크면 끝 높이를 포기하고 기울기를 지킨다."""
+    s, e = create_profile([0, 1000], [100, 200], [])
+    assert np.abs(grades(s, e)).max() <= 0.035
+
+
+def test_close_vips_are_dropped():
+    s, _ = create_profile(STATIONS, FLAT, [100, 2000, 2100, 4000, 9900])
+    assert s.tolist() == [0, 2000, 4000, 10000]
+
+
+def test_too_few_stations():
+    with pytest.raises(ValueError):
+        create_profile([0], [100], [])

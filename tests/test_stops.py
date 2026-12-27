@@ -1,0 +1,101 @@
+# tests/test_stops.py
+import copy
+
+import numpy as np
+import pytest
+
+from core.costs import load_costs
+from core.sections import SiteSamples, build_sections
+from core.stops import place_stops, underground_cost
+
+COSTS = load_costs()
+STATIONS = np.arange(0, 10001, 50.0)
+N = len(STATIONS) - 1
+SURFACE_COST = 11300 + 6580
+
+
+def stops(height, design=None, site=None, costs=COSTS):
+    height = np.broadcast_to(np.asarray(height, dtype=float), STATIONS.shape)
+    design = np.full(N + 1, 100.0) if design is None else design
+    sections = build_sections(STATIONS, design, design - height,
+                              site or SiteSamples.empty(N), costs)
+    return place_stops(STATIONS, sections, costs)
+
+
+def test_even_spacing_on_uniform_route():
+    found = stops(0.0)
+    assert [s.name for s in found] == ["시점", "중간1", "종점"]
+    assert [s.station for s in found] == [100, 5000, 9900]
+    assert all(s.kind == "지상" and s.cost == SURFACE_COST for s in found)
+
+
+def test_cost_by_kind():
+    elevated = stops(20.0)
+    assert {s.kind for s in elevated} == {"고가"} and elevated[1].cost == 53500 + 5690
+    under = stops(-25.4)[1]
+    assert under.kind == "지하" and under.cost == pytest.approx(91600 + 22000)
+
+
+def test_urban_station_price():
+    site = SiteSamples.empty(N)
+    site.urban[:] = True
+    assert stops(0.0, site=site)[1].cost == 15600 + 6580
+
+
+def test_underground_cost_by_depth():
+    c = COSTS.station
+    depth = np.array([5, 14.3, 17.4, 31.1, 41.1])
+    slope = (116900 - 91600) / (31.1 - 25.4)
+    np.testing.assert_allclose(
+        underground_cost(depth, c) - 22000,
+        [51800, 51800, 59000, 116900, 116900 + 10 * slope])
+
+
+def test_deep_open_cut_is_underground():
+    assert stops(-7.0)[1].kind == "지상" and stops(-10.0)[1].kind == "지하"
+
+
+def test_intermediate_moves_to_cheaper_place():
+    """가운데가 깊은 터널이면 허용 범위 안의 지상 구간으로 옮긴다."""
+    height = np.where((STATIONS > 4000) & (STATIONS < 9000), -40.0, 0.0)
+    middle = stops(height)[1]
+    assert middle.kind == "지상" and 3750 <= middle.station <= 4000
+
+
+def test_station_site_compensation():
+    site = SiteSamples.empty(N)
+    site.building[:] = 0.2
+    # 노선 폭(16m) 밖으로 넓어지는 14m x 200m
+    surface, under = stops(0.0, site=site)[1], stops(-30.0, site=site)[1]
+    assert surface.compensation == pytest.approx(14 * 200 * 0.2 * COSTS.building.per_m2)
+    assert under.compensation == pytest.approx(surface.compensation)    # 개착이므로 같다
+
+
+def test_intermediate_avoids_water_and_steep_grade():
+    site = SiteSamples.empty(N)
+    site.water[90:105] = True                       # 4500~5250m
+    assert stops(6.0, site=site)[1].station < 4500 or stops(6.0, site=site)[1].station > 5250
+    # 4000~7000m 는 20 permil
+    design = 100 + 0.02 * np.clip(STATIONS - 4000, 0, 3000)
+    middle = stops(0.0, design)[1]
+    assert middle.excess_grade == 0 and middle.station <= 4000
+
+
+def test_steep_terminal_is_reported():
+    first, *_ = stops(0.0, 100 + 0.02 * STATIONS)
+    assert first.excess_grade == pytest.approx(0.012, abs=1e-5)
+
+
+@pytest.mark.parametrize("count", [2, 5])
+def test_count(count):
+    costs = copy.deepcopy(COSTS)
+    costs.station.count = count
+    found = stops(0.0, costs=costs)
+    assert len(found) == count
+    assert np.diff([s.station for s in found]) == pytest.approx(10000 / (count - 1), abs=250)
+
+
+def test_route_shorter_than_platform():
+    s = np.array([0.0, 50, 100])
+    sections = build_sections(s, np.zeros(3), np.zeros(3), SiteSamples.empty(2), COSTS)
+    assert [x.station for x in place_stops(s, sections, COSTS)] == [50, 50, 50]

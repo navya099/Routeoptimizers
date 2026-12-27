@@ -1,11 +1,13 @@
 # tests/test_route_builder.py
+import copy
 import math
 
 import numpy as np
 import pytest
 
+from core.costs import load_costs
 from core.route_builder import RouteBuilder, drop_straight_ips, sample_stations
-from core.structure_generator import detect_structures
+from core.sections import SiteSamples, build_sections, to_structures
 from tests.fakes import FakeDem
 
 IPS = [(200000, 550000), (205000, 550000), (210000, 552000), (216000, 552000)]
@@ -25,9 +27,31 @@ def test_samples_share_index():
 
 def test_profiles_match_samples():
     route = RouteBuilder(FakeDem(), 50).build(IPS, [4000.0, 5000.0])
-    fg, eg = route.alignment.fg_profile, route.alignment.eg_profile
+    fg, eg = route.alignment.fg_profile, route.alignment_with_ground().eg_profile
     np.testing.assert_allclose([fg.elevation_at(s) for s in route.stations], route.design_elevs)
     np.testing.assert_allclose([eg.elevation_at(s) for s in route.stations], route.ground_elevs)
+
+
+def test_vips_are_placed_by_progress():
+    """종단 유전자는 시종점 축 위의 위치로 지정한다."""
+    end = (210000, 550000)
+    route = RouteBuilder(FakeDem(), 50).build(
+        [IPS[0], (205000, 552000), end], [3000.0], [(0.5, 90.0)])
+    [sta] = [s for s, e in route.pvis if e == pytest.approx(90)]
+    assert route.alignment.point_at(sta).x == pytest.approx(205000, abs=1)
+
+
+def test_terminal_elevation_is_a_gene_within_limits():
+    def ends(costs, *elevations):
+        vips = list(zip((0.0, 1.0), elevations))
+        route = RouteBuilder(FakeDem(), 50, costs=costs).build(IPS, [4000.0, 5000.0], vips)
+        return [route.design_elevs[i] - route.ground_elevs[i] for i in (0, -1)]
+
+    costs = copy.deepcopy(load_costs())
+    ground = RouteBuilder(FakeDem(), 50).build(IPS, [4000.0, 5000.0]).ground_elevs
+    assert ends(costs, ground[0] - 20, ground[-1] - 999) == pytest.approx([-20, -40])
+    costs.station.underground_terminals = False
+    assert ends(costs, ground[0] - 20, ground[-1] - 999) == pytest.approx([5, 5])
 
 
 def test_curve_stations():
@@ -73,10 +97,12 @@ def test_sample_stations_no_duplicate_end():
     assert sample_stations(30, 50) == [0, 30]
 
 
-def test_detect_structures():
-    stations = [i * 50 for i in range(40)]
-    dz = [0] * 5 + [20] * 8 + [0] * 3 + [-50] * 7 + [0] * 2 + [-20] * 8 + [15] * 5 + [0] * 2
-    found = detect_structures(stations, dz)
-    # -20m 구간은 깊이 부족, 15m 구간은 길이 부족
-    assert [(s.name, s.start_station, s.end_station) for s in found] == [
-        ("Bridge_1", 250, 600), ("Tunnel_1", 800, 1100)]
+def test_short_structures_are_dropped():
+    """20m 쌓기: 400m 는 교량, 100m 는 토공."""
+    stations = np.arange(0, 2001, 50)
+    dz = np.zeros(41)
+    dz[5:13] = 20
+    dz[20:22] = 20
+    sections = build_sections(stations, dz, np.zeros(41), SiteSamples.empty(40), load_costs())
+    found = to_structures(stations, sections.kind)
+    assert [(s.name, s.start_station, s.end_station) for s in found] == [("Bridge_1", 250, 600)]

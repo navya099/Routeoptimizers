@@ -7,10 +7,10 @@ import pytest
 from core.standards import load_standard
 from core.costs import load_costs
 from core.evaluate import Evaluator
-from core.profile_optimizer import optimize_profile
+from core.profile_optimizer import height_table, optimize_profile
 from core.profilecreator import create_profile
 from core.route_builder import RouteBuilder
-from core.sections import TUNNEL, SiteSamples
+from core.sections import BRIDGE_HALF_WIDTH, TUNNEL, SiteSamples, building_cost
 
 COSTS = load_costs()
 STATIONS = np.arange(0.0, 10025.0, 25.0)
@@ -55,6 +55,29 @@ def test_passes_below_existing_subway():
     site.existing_low[190:210] = site.existing_high[190:210] = free
     moved = at(solve(np.full(N + 1, 50.0), site), 5000)
     assert free < 35 and abs(moved - free) >= 8
+
+
+def test_repeated_site_prices_buildings_like_a_plain_copy():
+    """비용표에서 건물 표본을 베끼지 않고 행 번호로 가리켜도 보상비가 같다."""
+    rng = np.random.default_rng(0)
+    site = SiteSamples.empty(N)
+    site.building[:] = rng.random(site.building.shape)
+    index = np.repeat(np.arange(N), 7)
+    length = np.full(len(index), 25.0)
+    for width in (BRIDGE_HALF_WIDTH, rng.uniform(0, 45, len(index))):
+        np.testing.assert_allclose(building_cost(length, width, site.repeat(7), COSTS),
+                                   building_cost(length, width, site.take(index), COSTS))
+
+
+def test_table_keeps_a_margin_to_the_limits():
+    """높이를 칸에 맞추고 종곡선을 넣으면 몇십 cm 어긋나므로, 하저터널의 한도에 딱 붙은 칸에도 벌점을 매긴다."""
+    site = SiteSamples.empty(N)
+    site.water[:] = True
+    cover = COSTS.constraint.water_cover
+    heights = -cover + np.array([-3.0, -2.0, -1.0, 0.0, 1.0])
+    args = np.diff(STATIONS), np.full(N, 50.0), site, COSTS, heights
+    extra = height_table(*args, guard=1)[0][0] - height_table(*args)[0][0]
+    assert (extra[:3] == 0).all() and extra[3] > 0
 
 
 def test_intermediate_station_is_on_gentle_grade():

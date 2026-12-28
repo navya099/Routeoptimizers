@@ -1,5 +1,6 @@
 # core/sections.py
 """측점 사이 구간별 현장 조건과 노선 형식(토공/교량/터널)."""
+from functools import cached_property
 from dataclasses import dataclass, fields
 from itertools import groupby
 
@@ -36,6 +37,7 @@ class SiteSamples:
     building: np.ndarray
     existing_low: np.ndarray    # 기존 지하시설 추정 높이의 최저/최고. 없으면 inf, -inf
     existing_high: np.ndarray
+    building_row: np.ndarray | None = None   # 구간별 building 의 행. None 이면 같은 순서 (repeat)
 
     @classmethod
     def empty(cls, n: int) -> "SiteSamples":
@@ -46,8 +48,25 @@ class SiteSamples:
             existing_low=np.full(n, np.inf), existing_high=np.full(n, -np.inf))
 
     def take(self, index) -> "SiteSamples":
-        """index 번째 구간들만 (반복 가능)."""
-        return SiteSamples(**{f.name: getattr(self, f.name)[index] for f in fields(self)})
+        """index 번째 구간들만."""
+        return SiteSamples(**{f.name: getattr(self, f.name)[index] for f in fields(self)
+                              if f.name != "building_row"})
+
+    def repeat(self, times: int) -> "SiteSamples":
+        """구간마다 times 번 되풀이. 큰 building 은 베끼지 않고 행 번호로 가리킨다."""
+        index = np.repeat(np.arange(len(self.water)), times)
+        return SiteSamples(**{
+            f.name: self.building if f.name == "building" else index
+            if f.name == "building_row" else getattr(self, f.name)[index] for f in fields(self)})
+
+    @cached_property
+    def building_width(self) -> tuple[np.ndarray, np.ndarray]:
+        """(중심에서의 칸별 건물 비율의 좌우 합, 그 안쪽까지 쌓은 건물 폭 m). building 의 행별."""
+        middle = len(OFFSETS) // 2
+        folded = self.building[:, middle:] + self.building[:, middle::-1]
+        inner = np.cumsum(folded, axis=1) * CELL
+        inner -= folded[:, :1] * CELL / 2             # 가운데 칸은 두 번 더해졌다
+        return folded, inner
 
 
 @dataclass(frozen=True)
@@ -103,18 +122,22 @@ def bridge_cost(length, site: SiteSamples, costs) -> np.ndarray:
 def building_cost(length, half_width, site: SiteSamples, costs) -> np.ndarray:
     """중심에서 half_width 안에 드는 건물의 보상비."""
     # 좌우 대칭으로 접으면 폭에 대한 조각별 1차식이 된다: 안쪽 k 칸은 전부, 다음 칸은 일부
-    middle = len(OFFSETS) // 2
-    folded = site.building[:, middle:] + site.building[:, middle::-1]
-    inner = np.cumsum(folded, axis=1) * CELL
-    inner -= folded[:, :1] * CELL / 2                 # 가운데 칸은 두 번 더해졌다
-    half_width = np.broadcast_to(half_width, length.shape)
-    k = np.clip(((half_width + CELL / 2) // CELL).astype(int), 0, middle)
-    row = np.arange(len(length))
+    folded, inner = site.building_width
+    row = site.building_row if site.building_row is not None else np.arange(len(length))
+    if np.ndim(half_width) == 0:                      # 폭이 같으면 행마다 한 번만 센다
+        every = np.arange(len(folded))
+        return length * _width_within(folded, inner, every, np.full(len(folded), float(half_width))
+                                      )[row] * costs.building.per_m2
+    return length * _width_within(folded, inner, row, half_width) * costs.building.per_m2
+
+
+def _width_within(folded, inner, row, half_width) -> np.ndarray:
+    """중심에서 half_width 안에 드는 건물의 폭 (m)."""
+    k = np.clip(((half_width + CELL / 2) // CELL).astype(int), 0, folded.shape[1] - 1)
     partial = np.minimum(half_width - (k * CELL - CELL / 2), CELL)
     first = k == 0
-    area = np.where(first, folded[:, 0] * half_width,
+    return np.where(first, folded[row, 0] * half_width,
                     inner[row, k - 1] + folded[row, k] * partial)
-    return length * area * costs.building.per_m2
 
 
 def earthwork_half_width(height, costs) -> np.ndarray:

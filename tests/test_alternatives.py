@@ -119,6 +119,17 @@ def test_strict_search_finds_compliant_route_and_restores_costs():
             assert c.fitness == pytest.approx(ga.evl.evaluate(c.route).fitness)
 
 
+def test_refine_never_loses_the_best():
+    """다듬기는 조금 나쁜 변화도 거치지만, 가장 나은 안을 잃지 않고 개체 수도 그대로다."""
+    ga = GeneticAlgorithm(START, END, 6, 1, 50, dem=FakeDem())
+    ga.evolve(seed=0)
+    before = max(c.fitness for c in ga.population)
+    ga.refine(0)
+    assert len({id(c) for c in ga.population}) == 6
+    ga.refine(40)
+    assert len(ga.population) == 6 and ga.population[0].fitness > before
+
+
 @pytest.fixture(scope="module")
 def entries():
     good = flat_route(6.0)

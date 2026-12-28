@@ -16,7 +16,7 @@ from core.standards import OptionError, Standard, load_standard
 from core.waypoints import smooth_ips
 from ga.candidate import Candidate
 from ga.diversity import group
-from ga.genes import Genes, crossover, drop_sharp_ips, fit_plan, mutate_plan, mutate_profile
+from ga.genes import Genes, crossover, drop_sharp_ips, fit_plan, mutate_plan, mutate_profile, nudge_plan
 from xref.utils.coordinate_utils import convert_coordinates
 
 MAX_CORRIDORS = 5
@@ -24,6 +24,10 @@ SMOOTH_SHARE = 0.3           # 무작위 후보 가운데, 지정 정거장을 �
 MAX_TRIES = 10                # 지정 정거장을 지나는 평면이 나올 때까지 다시 만드는 횟수
 CORRIDOR_SHARE = 0.3          # 초기 후보 가운데 회랑을 따르는 비율
 STRICT_FACTOR = 20.0          # 조건 우선 탐색에서 벌점에 곱하는 값
+REFINED = 3                   # 마지막에 다듬는 노선대의 수
+RACE_SHARE = 0.3              # 다듬기 가운데, 노선대를 번갈아 다듬어 겨루게 하는 비율
+REFINE_REACH = 0.6            # 다듬기에서 IP 를 옮기는 폭 (mutation_distance 에 대한 비율). 끝에는 1/10 로 준다
+SLACK = 0.01                  # 다듬기에서 받아들이는 적합도 손해의 비율. 끝에는 0 이 된다
 CORRIDOR_RADIUS = 2000.0      # 회랑 후보의 희망 반경 (m). 이웃 곡선과 겹치면 줄어든다
 
 logger = logging.getLogger(__name__)
@@ -199,9 +203,9 @@ class GeneticAlgorithm:
         self.initialize_population()
         return self._run(self.n_generations)
 
-    def enforce_conditions(self, n_generations: int):
+    def enforce_conditions(self, n_generations: int, n_tries: int = 0):
         """
-        지금 개체군에서 이어서, 조건 위반이 없는 노선을 우선해 탐색한다.
+        지금 개체군에서 이어서, 조건 위반이 없는 노선을 우선해 탐색하고 n_tries 번 다듬는다.
 
         끝나면 원래 벌점으로 다시 평가한다. 위반이 없는 후보의 점수는 벌점과 무관하다.
         """
@@ -213,9 +217,49 @@ class GeneticAlgorithm:
         redone = [Candidate(replace(c.genes, vips=None)) for c in leaders]
         self.population = (redone + self.population)[:self.n_candidates]
         self._run(n_generations)
+        self.refine(n_tries)
         self._use(*usual)
         self.population.sort(key=lambda c: c.fitness, reverse=True)
         return self.population
+
+    def refine(self, n_tries: int):
+        """
+        가장 나은 노선대들을 한 곳씩 조금 바꿔 보며 다듬는다.
+
+        세대를 거듭한 탐색은 좋은 노선대를 찾지만 IP 를 크게 흔들어 마지막 다듬기를 못한다.
+        앞쪽에서는 노선대를 번갈아 다듬어 겨루게 하고, 그 뒤로는 가장 나은 하나만 다듬는다.
+        작은 골에 갇히지 않게 조금 나쁜 변화도 받아들이되, 갈수록 엄격해진다.
+        """
+        now = [g[0] for g in group(self.population, REFINED)]
+        best = list(now)
+        for k in range(n_tries):
+            left = 1 - k / n_tries
+            if k >= RACE_SHARE * n_tries:
+                i = max(range(len(best)), key=lambda j: best[j].fitness)
+            else:
+                i = k % len(best)
+            genes = self._nudged(now[i].genes, self.mutation_distance * REFINE_REACH * 0.1 ** (1 - left))
+            if genes is None:
+                continue
+            trial = Candidate(genes)
+            self.evaluate_candidate(trial)
+            if trial.fitness > now[i].fitness * (1 - SLACK * left * random.random()):
+                now[i] = trial
+            if trial.fitness > best[i].fitness:
+                best[i] = trial
+        found = [c for c in best if not any(c is old for old in self.population)]
+        self.population = sorted(found + self.population, key=lambda c: c.fitness,
+                                 reverse=True)[:len(self.population)]
+
+    def _nudged(self, genes: Genes, distance: float) -> Genes | None:
+        """평면을 한 곳 바꾼 유전자. 종단은 새로 최적화한다."""
+        for _ in range(MAX_TRIES):
+            changed = fit_plan(
+                drop_sharp_ips(nudge_plan(genes, distance, self.standard.min_radius), self.sharpest),
+                self.standard, self.vias)
+            if changed is not None and (changed.ips, changed.radii) != (genes.ips, genes.radii):
+                return changed
+        return None
 
     def _use(self, costs, height_step) -> None:
         """단가를 바꾸고 이미 만든 노선을 다시 평가한다."""
